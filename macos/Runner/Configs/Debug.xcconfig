@@ -1,2 +1,6 @@
 #include "../../Flutter/Flutter-Debug.xcconfig"
 #include "Warnings.xcconfig"
+
+// Local development: ad-hoc signing (no Apple developer team required).
+// Do not commit — the upstream project signs with its own team.
+CODE_SIGN_IDENTITY = -

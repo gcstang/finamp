@@ -10,6 +10,7 @@ import 'package:finamp/menus/components/icon_button_with_semantics.dart';
 import 'package:finamp/models/finamp_models.dart';
 import 'package:finamp/models/music_models.dart';
 import 'package:finamp/screens/downloads_screen.dart';
+import 'package:finamp/screens/equalizer_settings_screen.dart';
 import 'package:finamp/screens/quick_settings_screen.dart';
 import 'package:finamp/screens/settings_screen.dart';
 import 'package:finamp/screens/tabs_settings_screen.dart';
@@ -267,6 +268,15 @@ class FinampMusicScreenHeader extends ConsumerWidget implements PreferredSizeWid
                       iconSize: 28.0,
                       onPressed: () {
                         refreshTab();
+                      },
+                    ),
+                  if (Platform.isAndroid)
+                    IconButtonWithSemantics(
+                      label: context.l10n.equalizerSettingsTitle,
+                      icon: TablerIcons.adjustments_horizontal,
+                      iconSize: 28.0,
+                      onPressed: () {
+                        Navigator.pushNamed(context, EqualizerSettingsScreen.routeName);
                       },
                     ),
                   if (singleTabConfig == null || singleTabConfig?.base is TabsHomeSection)

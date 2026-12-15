@@ -141,17 +141,28 @@ class _VerticalEqualizerBandSlider extends ConsumerWidget {
             width: 48,
             // quarterTurns: -1 puts the slider's minimum at the bottom and
             // its maximum at the top, so "pushing up" boosts the band.
-            child: RotatedBox(
-              quarterTurns: -1,
-              child: Slider(
-                min: minDecibels,
-                max: maxDecibels,
-                value: clampedGain,
-                divisions: (maxDecibels - minDecibels) <= 0
-                    ? null
-                    : ((maxDecibels - minDecibels) * 2).round().clamp(1, 200),
-                label: "${clampedGain.toStringAsFixed(1)} dB",
-                onChanged: _setBandGain,
+            //
+            // The inactive track color is set explicitly: M3's default
+            // (surfaceContainerHighest) is only a few RGB steps from
+            // Finamp's near-black page background, which makes the track
+            // effectively invisible. outlineVariant matches the volume
+            // dial's track color for a consistent look across the page.
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                inactiveTrackColor: Theme.of(context).colorScheme.outlineVariant,
+              ),
+              child: RotatedBox(
+                quarterTurns: -1,
+                child: Slider(
+                  min: minDecibels,
+                  max: maxDecibels,
+                  value: clampedGain,
+                  divisions: (maxDecibels - minDecibels) <= 0
+                      ? null
+                      : ((maxDecibels - minDecibels) * 2).round().clamp(1, 200),
+                  label: "${clampedGain.toStringAsFixed(1)} dB",
+                  onChanged: _setBandGain,
+                ),
               ),
             ),
           ),

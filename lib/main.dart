@@ -101,6 +101,7 @@ import 'screens/audio_service_settings_screen.dart';
 import 'screens/customization_settings_screen.dart';
 import 'screens/downloads_location_screen.dart';
 import 'screens/downloads_screen.dart';
+import 'screens/equalizer_settings_screen.dart';
 import 'screens/genre_screen.dart';
 import 'screens/language_selection_screen.dart';
 import 'screens/layout_settings_screen.dart';
@@ -1059,6 +1060,7 @@ class FinampApp extends ConsumerWidget {
         PlaybackReportingSettingsScreen.routeName: (context) => const PlaybackReportingSettingsScreen(),
         AudioServiceSettingsScreen.routeName: (context) => const AudioServiceSettingsScreen(),
         VolumeNormalizationSettingsScreen.routeName: (context) => const VolumeNormalizationSettingsScreen(),
+        EqualizerSettingsScreen.routeName: (context) => const EqualizerSettingsScreen(),
         InteractionSettingsScreen.routeName: (context) => const InteractionSettingsScreen(),
         TabsSettingsScreen.routeName: (context) => const TabsSettingsScreen(),
         ContentViewTypeSettingsScreen.routeName: (context) => const ContentViewTypeSettingsScreen(),

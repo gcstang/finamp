@@ -233,6 +233,7 @@ class FinampSettingsHelper {
     FinampSetters.setEqualizerBandGains(DefaultSettings.equalizerBandGains);
     FinampSetters.setEqualizerCustomGains(DefaultSettings.equalizerCustomGains);
     FinampSetters.setEqualizerActivePresetId(DefaultSettings.equalizerActivePresetId);
+    FinampSetters.setVolumeBoostDb(DefaultSettings.volumeBoostDb);
 
     Hive.box<FinampSettings>("FinampSettings").put("FinampSettings", finampSettingsTemp);
   }

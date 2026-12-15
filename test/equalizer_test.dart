@@ -186,6 +186,18 @@ void main() {
       expect(loaded.equalizerActivePresetId, 'custom');
     });
 
+    test('volume boost setting round-trips through Hive', () async {
+      final settings = buildSettings()..volumeBoostDb = 3.5;
+
+      final box = await Hive.openBox<FinampSettings>('FinampSettings');
+      await box.put('FinampSettings', settings);
+      await box.close();
+
+      final reopened = await Hive.openBox<FinampSettings>('FinampSettings');
+      final loaded = reopened.get('FinampSettings')!;
+      expect(loaded.volumeBoostDb, 3.5);
+    });
+
     test('constructed settings get the equalizer defaults', () {
       // This is what FinampSettings.create() and old-box deserialization
       // rely on: the generated adapter falls back to these defaults when

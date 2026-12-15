@@ -444,8 +444,13 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     );
 
     try {
-      _loudnessEnhancerEffect?.setEnabled(FinampSettingsHelper.finampSettings.volumeNormalizationActive);
-      _loudnessEnhancerEffect?.setTargetGain(0.0);
+      final initialBoostDb = FinampSettingsHelper.finampSettings.volumeBoostDb;
+      // The volume boost shares the LoudnessEnhancer effect with volume
+      // normalization, so the effect must stay enabled while either is active.
+      _loudnessEnhancerEffect?.setEnabled(
+        FinampSettingsHelper.finampSettings.volumeNormalizationActive || initialBoostDb != 0.0,
+      );
+      _loudnessEnhancerEffect?.setTargetGain(initialBoostDb);
     } catch (_) {
       // Assume we've hit https://github.com/UnicornsOnLSD/finamp/issues/1343 and disable loudness enhancer effect permanently
       FinampSetters.setUseAndroidGainEffect(false);
@@ -488,6 +493,7 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     VolumeNormalizationMode prevNormMode = FinampSettingsHelper.finampSettings.volumeNormalizationMode;
     bool prevEqEnabled = FinampSettingsHelper.finampSettings.equalizerEnabled;
     List<double> prevEqBandGains = List.of(FinampSettingsHelper.finampSettings.equalizerBandGains);
+    double prevVolumeBoostDb = FinampSettingsHelper.finampSettings.volumeBoostDb;
     FinampSettingsHelper.finampSettingsListener.addListener(() {
       var iosGain = FinampSettingsHelper.finampSettings.volumeNormalizationIOSBaseGain;
       var normalizationActive = FinampSettingsHelper.finampSettings.volumeNormalizationActive;
@@ -496,10 +502,13 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
       var equalizerBandGains = FinampSettingsHelper.finampSettings.equalizerBandGains;
       var equalizerChanged =
           equalizerEnabled != prevEqEnabled || !listEquals(equalizerBandGains, prevEqBandGains);
+      var volumeBoostDb = FinampSettingsHelper.finampSettings.volumeBoostDb;
+      var boostChanged = volumeBoostDb != prevVolumeBoostDb;
       if (iosGain == prevIosGain &&
           normalizationActive == prevNormActive &&
           normalizationMode == prevNormMode &&
-          !equalizerChanged) {
+          !equalizerChanged &&
+          !boostChanged) {
         return;
       }
       prevIosGain = iosGain;
@@ -513,6 +522,16 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
           _applyEqualizerBandGains();
         }
       }
+      if (boostChanged) {
+        prevVolumeBoostDb = volumeBoostDb;
+        _loudnessEnhancerEffect?.setEnabled(normalizationActive || volumeBoostDb != 0.0);
+        if (normalizationActive) {
+          // Recompute the per-track gain including the new boost.
+          _applyVolumeNormalization(mediaItem.valueOrNull);
+        } else {
+          _loudnessEnhancerEffect?.setTargetGain(volumeBoostDb);
+        }
+      }
       // update replay gain settings every time settings are changed
       iosBaseVolumeGainFactor =
           pow(10.0, iosGain / 20.0)
@@ -521,7 +540,12 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
         _loudnessEnhancerEffect?.setEnabled(true);
         _applyVolumeNormalization(mediaItem.valueOrNull);
       } else {
-        _loudnessEnhancerEffect?.setEnabled(false);
+        // Keep the effect enabled at the boost level when a volume boost is
+        // set, since normalization and boost share the LoudnessEnhancer.
+        _loudnessEnhancerEffect?.setEnabled(volumeBoostDb != 0.0);
+        if (volumeBoostDb != 0.0) {
+          _loudnessEnhancerEffect?.setTargetGain(volumeBoostDb);
+        }
         _volume.setReplayGainVolume(1.0); // disable replay gain on iOS
         _volumeNormalizationLogger.info("Replay gain disabled");
       }
@@ -1234,7 +1258,9 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
       );
       if (effectiveGainChange != null) {
         if (_loudnessEnhancerEffect != null) {
-          _loudnessEnhancerEffect.setTargetGain(effectiveGainChange);
+          _loudnessEnhancerEffect.setTargetGain(
+            effectiveGainChange + FinampSettingsHelper.finampSettings.volumeBoostDb,
+          );
         } else {
           num linearGainVolumeFactor = pow(
             10.0,
@@ -1249,8 +1275,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
         }
       } else {
         if (_loudnessEnhancerEffect != null) {
-          // reset gain offset
-          _loudnessEnhancerEffect.setTargetGain(0);
+          // reset gain offset (keep the volume boost)
+          _loudnessEnhancerEffect.setTargetGain(
+            FinampSettingsHelper.finampSettings.volumeBoostDb,
+          );
         }
         _volume.setReplayGainVolume(
           iosBaseVolumeGainFactor,

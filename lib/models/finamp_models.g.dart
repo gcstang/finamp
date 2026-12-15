@@ -459,6 +459,9 @@ class FinampSettingsAdapter extends TypeAdapter<FinampSettings> {
         equalizerActivePresetId: fields[170] == null
             ? ''
             : fields[170] as String,
+        volumeBoostDb: fields[171] == null
+            ? 0.0
+            : (fields[171] as num).toDouble(),
         deviceId: fields[152] == null ? 'unset' : fields[152] as String,
         clientCertificate: fields[151] == null
             ? DefaultSettings.clientCertificate
@@ -504,7 +507,7 @@ class FinampSettingsAdapter extends TypeAdapter<FinampSettings> {
   @override
   void write(BinaryWriter writer, FinampSettings obj) {
     writer
-      ..writeByte(159)
+      ..writeByte(160)
       ..writeByte(0)
       ..write(obj.isOffline)
       ..writeByte(1)
@@ -822,7 +825,9 @@ class FinampSettingsAdapter extends TypeAdapter<FinampSettings> {
       ..writeByte(169)
       ..write(obj.equalizerCustomGains)
       ..writeByte(170)
-      ..write(obj.equalizerActivePresetId);
+      ..write(obj.equalizerActivePresetId)
+      ..writeByte(171)
+      ..write(obj.volumeBoostDb);
   }
 
   @override

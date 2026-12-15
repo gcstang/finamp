@@ -3979,5 +3979,6 @@
     "equalizerPresetClassical": "Classical",
     "equalizerPresetCustom": "Custom",
     "equalizerCustomSaved": "Saved as Custom",
-    "equalizerCustomEmptyHint": "No custom settings saved yet. Adjust the bands, then long-press Custom to save them."
+    "equalizerCustomEmptyHint": "No custom settings saved yet. Adjust the bands, then long-press Custom to save them.",
+    "volumeBoostTitle": "Volume boost"
 }

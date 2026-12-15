@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../components/EqualizerSettingsScreen/equalizer_band_controls.dart';
 import '../components/EqualizerSettingsScreen/equalizer_switch.dart';
+import '../components/EqualizerSettingsScreen/volume_boost_controls.dart';
 
 /// Equalizer settings (Android only — the equalizer effect itself is only
 /// available on Android; see docs/equalizer-research.md).
@@ -30,6 +31,7 @@ class EqualizerSettingsScreen extends ConsumerWidget {
         children: const [
           EqualizerSwitch(),
           EqualizerBandControls(),
+          VolumeBoostControls(),
         ],
       ),
     );

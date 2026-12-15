@@ -338,6 +338,9 @@ class DefaultSettings {
   /// curve-identical to a built-in (e.g. Rock), and only the user's last
   /// action tells them apart.
   static const equalizerActivePresetId = '';
+  /// Volume boost in decibels, applied on top of volume normalization.
+  /// 0 dB = unity (100%). See docs and lib/utils/volume_boost.dart.
+  static const volumeBoostDb = 0.0;
   static const ClientCertificate? clientCertificate = null;
   static const showQuickActionsBanner = true;
   static const closeToTray = false;
@@ -498,6 +501,7 @@ class FinampSettings {
     this.equalizerBandGains = DefaultSettings.equalizerBandGains,
     this.equalizerCustomGains = DefaultSettings.equalizerCustomGains,
     this.equalizerActivePresetId = DefaultSettings.equalizerActivePresetId,
+    this.volumeBoostDb = DefaultSettings.volumeBoostDb,
     required this.deviceId,
     this.clientCertificate = DefaultSettings.clientCertificate,
     this.showQuickActionsBanner = DefaultSettings.showQuickActionsBanner,
@@ -1065,6 +1069,14 @@ class FinampSettings {
   /// so the highlight reflects the user's choice even when a saved Custom
   /// is curve-identical to a built-in preset.
   String equalizerActivePresetId;
+
+  @HiveField(171, defaultValue: DefaultSettings.volumeBoostDb)
+  /// Volume boost in decibels, applied on top of volume normalization
+  /// (Android only, via the LoudnessEnhancer effect).
+  ///
+  /// 0 dB = unity (100%). The equalizer screen's dial/buttons map
+  /// percentages to dB (60% ≈ -4.4 dB, 150% ≈ +3.5 dB, MAX = +12 dB).
+  double volumeBoostDb;
 
   static Future<FinampSettings> create() async {
     final downloadLocation = await DownloadLocation.create(

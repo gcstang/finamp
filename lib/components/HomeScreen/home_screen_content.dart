@@ -198,9 +198,18 @@ class HomeScreenSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sectionDisplayable = ref.watch(resolveSectionProvider(sectionInfo)).value;
+    final asyncDisplayable = ref.watch(resolveSectionProvider(sectionInfo));
+
+    if (_isSectionEmpty(ref, asyncDisplayable)) {
+      // Nothing to show: hide the header and content entirely instead of
+      // wasting space with an empty row.
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
+    final sectionDisplayable = asyncDisplayable.value;
 
     final viewPadding = MediaQuery.paddingOf(context);
+
     return SliverPadding(
       padding: const EdgeInsets.only(bottom: 20.0),
       sliver: FinampSectionHeader(
@@ -280,6 +289,30 @@ class HomeScreenSection extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// Whether the section is *definitively* empty, so it can be hidden until it
+  /// has content. Loading states, errors and skeletons stay visible: they are
+  /// transient and hiding them would make content pop in out of nowhere.
+  bool _isSectionEmpty(WidgetRef ref, AsyncValue<FinampDisplayable<FinampPlayable>> asyncDisplayable) {
+    if (asyncDisplayable.isLoading || asyncDisplayable.hasError) return false;
+
+    final displayable = asyncDisplayable.value;
+    if (displayable == null) return false;
+
+    if (displayable is UnavailableHomeSectionPlayable) {
+      // While online this is a stale offline resolution that is about to be
+      // replaced by the real content, and the content widget shows a skeleton.
+      // In Offline Mode there is nothing it will ever resolve to, so hide it.
+      return ref.watch(finampSettingsProvider.isOffline);
+    }
+
+    final pageState = ref.watch(pagedContentProvider(displayable));
+    if (pageState.isLoading || pageState.error != null) return false;
+    // `items == null` means the first fetch hasn't been kicked off yet (done
+    // by HomeScreenSectionContent when it builds), so this isn't a
+    // "definitively empty" state.
+    return pageState.items != null && pageState.items!.isEmpty;
   }
 }
 

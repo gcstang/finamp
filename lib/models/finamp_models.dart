@@ -328,6 +328,16 @@ class DefaultSettings {
   static const homeScreenImageSizeDesktop = 120;
   static int get gridImageSize => isDesktop ? gridImageSizeDesktop : gridImageSizeMobile;
   static const useAndroidGainEffect = true;
+  static const equalizerEnabled = false;
+  static const equalizerBandGains = <double>[];
+  static const equalizerCustomGains = <double>[];
+  /// Id of the currently selected equalizer preset chip ('' = none).
+  ///
+  /// Persisted so the UI can distinguish "user chose this preset" from
+  /// "gains happen to match this preset" — a saved Custom can be
+  /// curve-identical to a built-in (e.g. Rock), and only the user's last
+  /// action tells them apart.
+  static const equalizerActivePresetId = '';
   static const ClientCertificate? clientCertificate = null;
   static const showQuickActionsBanner = true;
   static const closeToTray = false;
@@ -484,6 +494,10 @@ class FinampSettings {
     required this.gridImageSize,
     required this.homeScreenImageSize,
     this.useAndroidGainEffect = DefaultSettings.useAndroidGainEffect,
+    this.equalizerEnabled = DefaultSettings.equalizerEnabled,
+    this.equalizerBandGains = DefaultSettings.equalizerBandGains,
+    this.equalizerCustomGains = DefaultSettings.equalizerCustomGains,
+    this.equalizerActivePresetId = DefaultSettings.equalizerActivePresetId,
     required this.deviceId,
     this.clientCertificate = DefaultSettings.clientCertificate,
     this.showQuickActionsBanner = DefaultSettings.showQuickActionsBanner,
@@ -1018,6 +1032,39 @@ class FinampSettings {
   /// The maximum size we want a queue to reach.  We will not hard-enforce this, but individual items will be trimmed
   /// when adding to queue and we will cancel auto-restore for queues over this size.
   int? playerQueueLimit;
+
+  @HiveField(167, defaultValue: DefaultSettings.equalizerEnabled)
+  /// Whether the Android equalizer effect is enabled.
+  ///
+  /// Only has an effect on Android; other platforms have no equalizer support
+  /// (see docs/equalizer-research.md).
+  bool equalizerEnabled;
+
+  @HiveField(168, defaultValue: DefaultSettings.equalizerBandGains)
+  /// Gain in decibels for each equalizer band, indexed by band index.
+  ///
+  /// An empty list means "not configured"; bands beyond the end of this list
+  /// stay at 0 dB. Values are clamped to the device's supported range when
+  /// applied.
+  List<double> equalizerBandGains;
+
+  @HiveField(169, defaultValue: DefaultSettings.equalizerCustomGains)
+  /// Band gains (dB) saved as the user's "Custom" equalizer preset.
+  ///
+  /// Empty means nothing is saved yet. Stored via long-press on the Custom
+  /// chip and applied by tapping it. Kept separate from
+  /// [equalizerBandGains] so switching presets or editing bands never
+  /// overwrites the saved custom settings.
+  List<double> equalizerCustomGains;
+
+  @HiveField(170, defaultValue: DefaultSettings.equalizerActivePresetId)
+  /// Id of the currently selected equalizer preset chip ('' = none).
+  ///
+  /// Set when a preset chip is tapped or Custom is saved/applied; cleared
+  /// when bands are edited manually or reset. Kept separate from the gains
+  /// so the highlight reflects the user's choice even when a saved Custom
+  /// is curve-identical to a built-in preset.
+  String equalizerActivePresetId;
 
   static Future<FinampSettings> create() async {
     final downloadLocation = await DownloadLocation.create(

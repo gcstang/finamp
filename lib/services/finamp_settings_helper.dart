@@ -223,7 +223,16 @@ class FinampSettingsHelper {
     FinampSetters.setVolumeNormalizationIOSBaseGain(
       DefaultSettings.volumeNormalizationIOSBaseGain,
     ); // DOES NOT update UI
-    finampSettingsTemp.volumeNormalizationMode = DefaultSettings.volumeNormalizationMode;
+    Hive.box<FinampSettings>("FinampSettings").put("FinampSettings", finampSettingsTemp);
+  }
+
+  static void resetEqualizerSettings() {
+    FinampSettings finampSettingsTemp = finampSettings;
+
+    finampSettingsTemp.equalizerEnabled = DefaultSettings.equalizerEnabled;
+    FinampSetters.setEqualizerBandGains(DefaultSettings.equalizerBandGains);
+    FinampSetters.setEqualizerCustomGains(DefaultSettings.equalizerCustomGains);
+    FinampSetters.setEqualizerActivePresetId(DefaultSettings.equalizerActivePresetId);
 
     Hive.box<FinampSettings>("FinampSettings").put("FinampSettings", finampSettingsTemp);
   }
@@ -274,6 +283,7 @@ class FinampSettingsHelper {
     resetDownloadSettings();
     resetAudioServiceSettings();
     resetNormalizationSettings();
+    resetEqualizerSettings();
     resetInteractionsSettings();
     resetPlaybackReportingSettings();
     resetLayoutSettings();

@@ -1371,6 +1371,44 @@ extension FinampSetters on FinampSettingsHelper {
     ).put("FinampSettings", finampSettingsTemp);
   }
 
+  static void setEqualizerEnabled(bool newEqualizerEnabled) {
+    FinampSettings finampSettingsTemp = FinampSettingsHelper.finampSettings;
+    finampSettingsTemp.equalizerEnabled = newEqualizerEnabled;
+    Hive.box<FinampSettings>(
+      "FinampSettings",
+    ).put("FinampSettings", finampSettingsTemp);
+  }
+
+  static void setEqualizerBandGains(List<double> newEqualizerBandGains) {
+    FinampSettings finampSettingsTemp = FinampSettingsHelper.finampSettings;
+    if (finampSettingsTemp.equalizerBandGains == newEqualizerBandGains) {
+      newEqualizerBandGains = newEqualizerBandGains.toList();
+    }
+    finampSettingsTemp.equalizerBandGains = newEqualizerBandGains;
+    Hive.box<FinampSettings>(
+      "FinampSettings",
+    ).put("FinampSettings", finampSettingsTemp);
+  }
+
+  static void setEqualizerCustomGains(List<double> newEqualizerCustomGains) {
+    FinampSettings finampSettingsTemp = FinampSettingsHelper.finampSettings;
+    if (finampSettingsTemp.equalizerCustomGains == newEqualizerCustomGains) {
+      newEqualizerCustomGains = newEqualizerCustomGains.toList();
+    }
+    finampSettingsTemp.equalizerCustomGains = newEqualizerCustomGains;
+    Hive.box<FinampSettings>(
+      "FinampSettings",
+    ).put("FinampSettings", finampSettingsTemp);
+  }
+
+  static void setEqualizerActivePresetId(String newEqualizerActivePresetId) {
+    FinampSettings finampSettingsTemp = FinampSettingsHelper.finampSettings;
+    finampSettingsTemp.equalizerActivePresetId = newEqualizerActivePresetId;
+    Hive.box<FinampSettings>(
+      "FinampSettings",
+    ).put("FinampSettings", finampSettingsTemp);
+  }
+
   static void setBufferDuration(Duration newBufferDuration) {
     FinampSettings finampSettingsTemp = FinampSettingsHelper.finampSettings;
     finampSettingsTemp.bufferDuration = newBufferDuration;
@@ -1833,6 +1871,20 @@ extension FinampSettingsProviderSelectors on StreamProvider<FinampSettings> {
   );
   ProviderListenable<int?> get playerQueueLimit => finampSettingsProvider
       .select((value) => value.requireValue.playerQueueLimit);
+  ProviderListenable<bool> get equalizerEnabled => finampSettingsProvider
+      .select((value) => value.requireValue.equalizerEnabled);
+  ProviderListenable<List<double>> get equalizerBandGains =>
+      finampSettingsProvider.select(
+        (value) => value.requireValue.equalizerBandGains,
+      );
+  ProviderListenable<List<double>> get equalizerCustomGains =>
+      finampSettingsProvider.select(
+        (value) => value.requireValue.equalizerCustomGains,
+      );
+  ProviderListenable<String> get equalizerActivePresetId =>
+      finampSettingsProvider.select(
+        (value) => value.requireValue.equalizerActivePresetId,
+      );
   ProviderListenable<DownloadProfile> get downloadTranscodingProfile =>
       finampSettingsProvider.select(
         (value) => value.requireValue.downloadTranscodingProfile,

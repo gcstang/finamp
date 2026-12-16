@@ -114,9 +114,10 @@ Keep the fork thin:
 - Coefficients recompute on gain change (thread-safe: publish an immutable
   coefficient snapshot the playback thread reads) and on `configure()` when
   the sample rate changes.
-- Gain range: ±15 dB to match the system EQ (open question §8). Boosts can
-  clip; Finamp's subtractive preset design already mitigates this. A soft
-  limiter is a possible later add.
+- Gain range: ±15 dB to match the system EQ (open question §8.2). Boosts can
+  push the summed signal past 0 dBFS; how to manage that (preamp headroom
+  vs limiter) is open question §8.5. Finamp's subtractive preset design
+  already mitigates the common case.
 
 ### 5.4 Parameter plumbing
 
@@ -185,6 +186,18 @@ percent battery on long sessions; CPU itself is negligible.
    OEM's tuning and the battery profile.)
 4. Upstream the fork's processor hook to just_audio, or maintain locally?
    (Precedent: PR #1555 is already pending upstream.)
+5. Headroom management for boosts. Pushing bands positive can take the
+   summed signal past 0 dBFS (digital clipping) on already-loud masters.
+   Musicolet's answer: detect excessive positive gain, automatically
+   suppress the other bands, and show a warning dialog recommending
+   ≥5 dB of preamp headroom. Options for us: a user-controllable preamp
+   slider (transparent; matches the advice in that dialog), a soft
+   limiter / automatic gain reduction (musical but opaque — "why did my
+   EQ change by itself?"), or both. Leaning toward shipping the preamp
+   first and adding a limiter if users ask. Note this is software-EQ-only:
+   the platform Equalizer path is a black box with no pre-EQ gain control,
+   so nothing can be done there — the device's own level management (e.g.
+   the NXP effect's "volume mgmt") is the only protection on that path.
 
 ## 9. Testing
 

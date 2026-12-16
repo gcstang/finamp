@@ -3662,7 +3662,7 @@
     "@useAndroidGainEffectTitle": {
         "description": "Title for Android gain effect setting.  This setting is used to work around player errors on some devices."
     },
-    "useAndroidGainEffectSubtitle": "Use native gain effect to control volume.  This is more flexible but breaks the player on some devices.  You shouldn't need to change this manually.  Requires app restart to apply.",
+    "useAndroidGainEffectSubtitle": "Use native gain effect to control volume.  This is more flexible but breaks the player on some devices.  You shouldn't need to change this manually.  Changes apply immediately.",
     "@useAndroidGainEffectSubtitle": {
         "description": "Subtitle for Android gain effect setting.  This setting is used to work around player errors on some devices."
     },
@@ -3956,5 +3956,29 @@
             }
         }
     },
-    "queueRestoreCancel": "Cancel Restore"
+    "queueRestoreCancel": "Cancel Restore",
+    "equalizerSettingsTitle": "Equalizer",
+    "equalizerSwitchTitle": "Enable equalizer",
+    "equalizerSwitchSubtitle": "Adjust the frequency response of audio played in Finamp. This only affects Finamp's playback, not other apps.",
+    "equalizerInitializing": "Equalizer is initializing…",
+    "equalizerNotSupportedOnDevice": "This device does not support an equalizer.",
+    "@equalizerNotSupportedOnDevice": {
+        "description": "Shown when the Android device has no equalizer audio effect available"
+    },
+    "equalizerNotAvailableOnPlatform": "An equalizer is not available on this platform.",
+    "@equalizerNotAvailableOnPlatform": {
+        "description": "Shown on platforms without equalizer support (iOS, macOS, desktop)"
+    },
+    "equalizerResetBandsTitle": "Reset all bands to 0 dB",
+    "equalizerPresetRock": "Rock",
+    "equalizerPresetDance": "Dance",
+    "equalizerPresetFlat": "Flat",
+    "equalizerPresetFolk": "Folk",
+    "equalizerPresetNormal": "Normal",
+    "equalizerPresetPop": "Pop",
+    "equalizerPresetClassical": "Classical",
+    "equalizerPresetCustom": "Custom",
+    "equalizerCustomSaved": "Saved as Custom",
+    "equalizerCustomEmptyHint": "No custom settings saved yet. Adjust the bands, then long-press Custom to save them.",
+    "volumeBoostTitle": "Volume boost"
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:finamp/components/SettingsScreen/logout_list_tile.dart';
 import 'package:finamp/components/finamp_app_bar_back_button.dart';
 import 'package:finamp/components/finamp_icon.dart';
@@ -8,6 +10,7 @@ import 'package:finamp/menus/server_sharing_menu.dart';
 import 'package:finamp/screens/accessibility_settings_screen.dart';
 import 'package:finamp/screens/audio_service_settings_screen.dart';
 import 'package:finamp/screens/downloads_settings_screen.dart';
+import 'package:finamp/screens/equalizer_settings_screen.dart';
 import 'package:finamp/screens/home_screen_settings_screen.dart';
 import 'package:finamp/screens/interaction_settings_screen.dart';
 import 'package:finamp/screens/language_selection_screen.dart';
@@ -179,6 +182,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             title: Text(AppLocalizations.of(context)!.volumeNormalizationSettingsTitle),
             onTap: () => Navigator.of(context).pushNamed(VolumeNormalizationSettingsScreen.routeName),
           ),
+          if (Platform.isAndroid)
+            ListTile(
+              leading: const Icon(Icons.graphic_eq),
+              title: Text(AppLocalizations.of(context)!.equalizerSettingsTitle),
+              onTap: () => Navigator.of(context).pushNamed(EqualizerSettingsScreen.routeName),
+            ),
           ListTile(
             leading: const Icon(Icons.gesture),
             title: Text(AppLocalizations.of(context)!.interactions),

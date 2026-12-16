@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:finamp/components/AlbumScreen/album_screen_content_flexible_space_bar.dart';
 import 'package:finamp/components/AlbumScreen/download_button.dart';
@@ -17,6 +18,7 @@ import 'package:finamp/menus/components/icon_button_with_semantics.dart';
 import 'package:finamp/menus/components/overflow_menu_button.dart';
 import 'package:finamp/models/finamp_models.dart';
 import 'package:finamp/models/jellyfin_models.dart';
+import 'package:finamp/screens/equalizer_settings_screen.dart';
 import 'package:finamp/services/album_screen_provider.dart';
 import 'package:finamp/services/finamp_settings_helper.dart';
 import 'package:finamp/services/permission_providers.dart';
@@ -135,6 +137,16 @@ class _AlbumScreenContentState extends ConsumerState<AlbumScreenContent> {
                   children: displayChildren,
                   downloadDisabled: disableDownloads,
                   customTooltip: disableDownloads ? context.l10n.downloadButtonDisabledGenreFilterTooltip : null,
+                ),
+              // Quick access to the (Android-only) equalizer while browsing
+              // an album or playlist. Drops out first on narrow app bars,
+              // like the other optional actions above.
+              if (maxActions >= 7 && Platform.isAndroid)
+                IconButtonWithSemantics(
+                  onPressed: () =>
+                      Navigator.of(context).pushNamed(EqualizerSettingsScreen.routeName),
+                  label: context.l10n.equalizerSettingsTitle,
+                  icon: Icons.graphic_eq,
                 ),
               IconButton(
                 icon: const Icon(Icons.more_vert),

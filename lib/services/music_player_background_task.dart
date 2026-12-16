@@ -26,6 +26,7 @@ import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
 
 import 'android_auto_helper.dart';
+import 'equalizer_state.dart';
 import 'finamp_settings_helper.dart';
 import 'metadata_provider.dart';
 
@@ -135,9 +136,40 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   late final List<AndroidAudioEffect> _androidAudioEffects;
   late final List<DarwinAudioEffect> _iosAudioEffects;
   late final AndroidLoudnessEnhancer? _loudnessEnhancerEffect;
+  late final AndroidEqualizer? _equalizerEffect;
+
+  /// Set when the LoudnessEnhancer effect errored on this device
+  /// (https://github.com/UnicornsOnLSD/finamp/issues/1343 class), mirroring
+  /// [_equalizerUnsupported] below. Session-scoped; while set, volume control
+  /// falls back to the linear mechanism.
+  bool _loudnessEnhancerUnsupported = false;
+
+  /// The LoudnessEnhancer to drive for volume control, or null when it is not
+  /// in charge: not Android, the "use gain effect" setting is off, or the
+  /// effect errored on this device. The effect object exists unconditionally
+  /// on Android (so the setting can toggle at runtime without restarting), so
+  /// every call site must go through this getter instead of
+  /// [_loudnessEnhancerEffect] directly: a disabled setting has to keep the
+  /// effect untouched, not merely unused.
+  AndroidLoudnessEnhancer? get _usableLoudnessEnhancer {
+    if (_loudnessEnhancerUnsupported ||
+        !FinampSettingsHelper.finampSettings.useAndroidGainEffect) {
+      return null;
+    }
+    return _loudnessEnhancerEffect;
+  }
+
+  /// Set when the device has no equalizer engine (creating the effect threw).
+  /// Avoids touching a dead effect repeatedly.
+  bool _equalizerUnsupported = false;
+
+  /// The platform's equalizer parameters (bands, gain range). Available only
+  /// after the player's platform is activated — see [_initEqualizer].
+  AndroidEqualizerParameters? _equalizerParameters;
 
   final _audioServiceBackgroundTaskLogger = Logger("MusicPlayerBackgroundTask");
   final _volumeNormalizationLogger = Logger("VolumeNormalization");
+  final _equalizerLogger = Logger("Equalizer");
   final _outputLogger = Logger("Output");
 
   /// Time window used to ignore spurious play/pause callbacks immediately
@@ -311,11 +343,31 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     _androidAudioEffects = [];
     _iosAudioEffects = [];
 
-    if (Platform.isAndroid && FinampSettingsHelper.finampSettings.useAndroidGainEffect) {
+    // The loudness enhancer is created unconditionally on Android (like the
+    // equalizer below) so the "use gain effect" setting — and the volume
+    // boost riding on it — can be changed at runtime without restarting the
+    // app. A disabled effect is bypassed by the platform and costs nothing.
+    // Whether the effect is actually driven is decided per call site by
+    // `_usableLoudnessEnhancer`, which keeps #1343-class devices (where the
+    // effect errors once touched) untouched while the setting is off.
+    // NOTE: requires the just_audio fork patch that skips the redundant
+    // setTargetGain(0) at effect creation; without it, #1343-class devices
+    // would throw at activation even with the setting off.
+    if (Platform.isAndroid) {
       _loudnessEnhancerEffect = AndroidLoudnessEnhancer();
       _androidAudioEffects.add(_loudnessEnhancerEffect!);
     } else {
       _loudnessEnhancerEffect = null;
+    }
+
+    // The equalizer is created unconditionally on Android, like the loudness
+    // enhancer above, so users can toggle it at runtime without restarting
+    // the app. A disabled effect is bypassed by the platform and costs nothing.
+    if (Platform.isAndroid) {
+      _equalizerEffect = AndroidEqualizer();
+      _androidAudioEffects.add(_equalizerEffect!);
+    } else {
+      _equalizerEffect = null;
     }
 
     _audioPipeline = AudioPipeline(androidAudioEffects: _androidAudioEffects, darwinAudioEffects: _iosAudioEffects);
@@ -422,21 +474,31 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     );
 
     try {
-      _loudnessEnhancerEffect?.setEnabled(FinampSettingsHelper.finampSettings.volumeNormalizationActive);
-      _loudnessEnhancerEffect?.setTargetGain(0.0);
+      final initialBoostDb = FinampSettingsHelper.finampSettings.volumeBoostDb;
+      // The volume boost shares the LoudnessEnhancer effect with volume
+      // normalization, so the effect must stay enabled while either is active.
+      _usableLoudnessEnhancer?.setEnabled(
+        FinampSettingsHelper.finampSettings.volumeNormalizationActive || initialBoostDb != 0.0,
+      );
+      _usableLoudnessEnhancer?.setTargetGain(initialBoostDb);
     } catch (_) {
-      // Assume we've hit https://github.com/UnicornsOnLSD/finamp/issues/1343 and disable loudness enhancer effect permanently
+      // Assume we've hit https://github.com/UnicornsOnLSD/finamp/issues/1343
+      // and disable the gain effect for the rest of this session. No restart
+      // needed: the setting is persisted as off, and volume control falls
+      // back to the linear mechanism via `_usableLoudnessEnhancer`.
+      _loudnessEnhancerUnsupported = true;
       FinampSetters.setUseAndroidGainEffect(false);
-      _loudnessEnhancerEffect = null;
       GlobalSnackbar.message((context) => AppLocalizations.of(context)!.androidGainDisabled);
     }
+
+    _initEqualizer();
 
     // calculate base volume gain for iOS as a linear factor, because just_audio doesn't yet support AudioEffect on iOS
     iosBaseVolumeGainFactor =
         pow(10.0, FinampSettingsHelper.finampSettings.volumeNormalizationIOSBaseGain / 20.0)
             as double; // https://sound.stackexchange.com/questions/38722/convert-db-value-to-linear-scale
-    if (_loudnessEnhancerEffect == null) {
-      _volumeNormalizationLogger.info("non-Android base volume gain factor: $iosBaseVolumeGainFactor");
+    if (_usableLoudnessEnhancer == null) {
+      _volumeNormalizationLogger.info("no gain effect; base volume gain factor: $iosBaseVolumeGainFactor");
     }
 
     // Propagate all events from the audio player to AudioService clients.
@@ -462,25 +524,81 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     double prevIosGain = FinampSettingsHelper.finampSettings.volumeNormalizationIOSBaseGain;
     bool? prevNormActive = FinampSettingsHelper.finampSettings.volumeNormalizationActive;
     VolumeNormalizationMode prevNormMode = FinampSettingsHelper.finampSettings.volumeNormalizationMode;
+    bool prevEqEnabled = FinampSettingsHelper.finampSettings.equalizerEnabled;
+    List<double> prevEqBandGains = List.of(FinampSettingsHelper.finampSettings.equalizerBandGains);
+    double prevVolumeBoostDb = FinampSettingsHelper.finampSettings.volumeBoostDb;
+    bool prevUseGainEffect = FinampSettingsHelper.finampSettings.useAndroidGainEffect;
     FinampSettingsHelper.finampSettingsListener.addListener(() {
       var iosGain = FinampSettingsHelper.finampSettings.volumeNormalizationIOSBaseGain;
       var normalizationActive = FinampSettingsHelper.finampSettings.volumeNormalizationActive;
       var normalizationMode = FinampSettingsHelper.finampSettings.volumeNormalizationMode;
-      if (iosGain == prevIosGain && normalizationActive == prevNormActive && normalizationMode == prevNormMode) {
+      var equalizerEnabled = FinampSettingsHelper.finampSettings.equalizerEnabled;
+      var equalizerBandGains = FinampSettingsHelper.finampSettings.equalizerBandGains;
+      var equalizerChanged =
+          equalizerEnabled != prevEqEnabled || !listEquals(equalizerBandGains, prevEqBandGains);
+      var volumeBoostDb = FinampSettingsHelper.finampSettings.volumeBoostDb;
+      var boostChanged = volumeBoostDb != prevVolumeBoostDb;
+      var useGainEffect = FinampSettingsHelper.finampSettings.useAndroidGainEffect;
+      var gainEffectChanged = useGainEffect != prevUseGainEffect;
+      if (iosGain == prevIosGain &&
+          normalizationActive == prevNormActive &&
+          normalizationMode == prevNormMode &&
+          !equalizerChanged &&
+          !boostChanged &&
+          !gainEffectChanged) {
         return;
       }
       prevIosGain = iosGain;
       prevNormActive = normalizationActive;
       prevNormMode = normalizationMode;
+      prevUseGainEffect = useGainEffect;
+      if (equalizerChanged) {
+        prevEqEnabled = equalizerEnabled;
+        prevEqBandGains = List.of(equalizerBandGains);
+        if (!_equalizerUnsupported) {
+          _equalizerEffect?.setEnabled(equalizerEnabled);
+          _applyEqualizerBandGains();
+        }
+      }
+      if (boostChanged) {
+        prevVolumeBoostDb = volumeBoostDb;
+        _usableLoudnessEnhancer?.setEnabled(normalizationActive || volumeBoostDb != 0.0);
+        if (normalizationActive) {
+          // Recompute the per-track gain including the new boost.
+          _applyVolumeNormalization(mediaItem.valueOrNull);
+        } else {
+          _usableLoudnessEnhancer?.setTargetGain(volumeBoostDb);
+        }
+      }
+      if (gainEffectChanged) {
+        // The setting decides between the LoudnessEnhancer and the linear
+        // volume mechanisms at runtime now. Hand volume over cleanly: when
+        // leaving effect mode, switch the effect off (its last target gain
+        // would otherwise keep applying) and let the block below re-apply
+        // the linear mechanism; when entering it, clear any linear factor
+        // (the base-gain setting is unused in effect mode).
+        if (!useGainEffect) {
+          if (!_loudnessEnhancerUnsupported) {
+            _loudnessEnhancerEffect?.setEnabled(false);
+          }
+        } else {
+          _volume.setReplayGainVolume(1.0);
+        }
+      }
       // update replay gain settings every time settings are changed
       iosBaseVolumeGainFactor =
           pow(10.0, iosGain / 20.0)
               as double; // https://sound.stackexchange.com/questions/38722/convert-db-value-to-linear-scale
       if (normalizationActive) {
-        _loudnessEnhancerEffect?.setEnabled(true);
+        _usableLoudnessEnhancer?.setEnabled(true);
         _applyVolumeNormalization(mediaItem.valueOrNull);
       } else {
-        _loudnessEnhancerEffect?.setEnabled(false);
+        // Keep the effect enabled at the boost level when a volume boost is
+        // set, since normalization and boost share the LoudnessEnhancer.
+        _usableLoudnessEnhancer?.setEnabled(volumeBoostDb != 0.0);
+        if (volumeBoostDb != 0.0) {
+          _usableLoudnessEnhancer?.setTargetGain(volumeBoostDb);
+        }
         _volume.setReplayGainVolume(1.0); // disable replay gain on iOS
         _volumeNormalizationLogger.info("Replay gain disabled");
       }
@@ -1192,8 +1310,11 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
         "normalization gain for '${baseItem.name}': $effectiveGainChange (track gain change: ${baseItem.normalizationGain})",
       );
       if (effectiveGainChange != null) {
-        if (_loudnessEnhancerEffect != null) {
-          _loudnessEnhancerEffect.setTargetGain(effectiveGainChange);
+        final enhancer = _usableLoudnessEnhancer;
+        if (enhancer != null) {
+          enhancer.setTargetGain(
+            effectiveGainChange + FinampSettingsHelper.finampSettings.volumeBoostDb,
+          );
         } else {
           num linearGainVolumeFactor = pow(
             10.0,
@@ -1207,14 +1328,67 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
           _volume.setReplayGainVolume(linearGainVolumeFactor.toDouble());
         }
       } else {
-        if (_loudnessEnhancerEffect != null) {
-          // reset gain offset
-          _loudnessEnhancerEffect.setTargetGain(0);
-        }
+        // reset gain offset (keep the volume boost)
+        _usableLoudnessEnhancer?.setTargetGain(
+          FinampSettingsHelper.finampSettings.volumeBoostDb,
+        );
         _volume.setReplayGainVolume(
           iosBaseVolumeGainFactor,
         ); //!!! it's important that the base gain is used instead of 1.0, so that any tracks without normalization gain information don't fall back to full volume, but to the base volume for iOS
       }
+    }
+  }
+
+  /// Initializes the Android equalizer effect.
+  ///
+  /// just_audio's [AndroidEqualizer] only exposes its bands after the
+  /// platform's equalizer parameters have been fetched, which happens when
+  /// the player's platform is first activated — i.e. on the first
+  /// `setAudioSources` call (queue restore at startup), not at construction
+  /// time. Until then `parameters` simply hasn't resolved, so it is safe to
+  /// call this fire-and-forget from the constructor.
+  Future<void> _initEqualizer() async {
+    if (_equalizerEffect == null) return;
+    try {
+      final parameters = await _equalizerEffect.parameters;
+      _equalizerParameters = parameters;
+      EqualizerState.instance.setParameters(
+        bands: [
+          for (final band in parameters.bands)
+            EqualizerBandInfo(index: band.index, centerFrequencyHz: band.centerFrequency),
+        ],
+        minDecibels: parameters.minDecibels,
+        maxDecibels: parameters.maxDecibels,
+      );
+      _applyEqualizerBandGains();
+      await _equalizerEffect.setEnabled(FinampSettingsHelper.finampSettings.equalizerEnabled);
+      _equalizerLogger.info(
+        "initialized: ${parameters.bands.length} bands, "
+        "gain range ${parameters.minDecibels}..${parameters.maxDecibels} dB",
+      );
+    } catch (e, s) {
+      // Devices without an equalizer engine throw when the native effect is
+      // created (android.media.audiofx.Equalizer's constructor). Disable the
+      // effect instead of breaking playback, like the loudness enhancer does
+      // for https://github.com/UnicornsOnLSD/finamp/issues/1343.
+      _equalizerLogger.warning("no equalizer support on this device", e, s);
+      _equalizerUnsupported = true;
+      EqualizerState.instance.markUnsupported();
+    }
+  }
+
+  /// Pushes the persisted per-band gains (from settings) into the equalizer
+  /// effect, clamped to the device's supported gain range.
+  ///
+  /// Safe to call before the platform's parameters are known (no-op then;
+  /// [_initEqualizer] applies the gains once they arrive).
+  void _applyEqualizerBandGains() {
+    final parameters = _equalizerParameters;
+    if (_equalizerUnsupported || parameters == null || _equalizerEffect == null) return;
+    final savedGains = FinampSettingsHelper.finampSettings.equalizerBandGains;
+    for (final band in parameters.bands) {
+      final gain = band.index < savedGains.length ? savedGains[band.index] : 0.0;
+      band.setGain(gain.clamp(parameters.minDecibels, parameters.maxDecibels));
     }
   }
 

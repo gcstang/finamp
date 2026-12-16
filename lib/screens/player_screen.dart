@@ -20,6 +20,7 @@ import 'package:finamp/menus/playlist_actions_menu.dart';
 import 'package:finamp/menus/track_menu.dart';
 import 'package:finamp/models/finamp_models.dart';
 import 'package:finamp/screens/blurred_player_screen_background.dart';
+import 'package:finamp/screens/equalizer_settings_screen.dart';
 import 'package:finamp/screens/lyrics_screen.dart';
 import 'package:finamp/services/current_track_metadata_provider.dart';
 import 'package:finamp/services/finamp_settings_helper.dart';
@@ -499,6 +500,27 @@ class _PlayerScreenContent extends ConsumerWidget {
                   },
                 ),
               ),
+              // Equalizer shortcut (Android only, like the settings entry it
+              // mirrors), to the right of the lyrics button.
+              if (Platform.isAndroid)
+                Flexible(
+                  fit: FlexFit.tight,
+                  child: SimpleButton(
+                    text: AppLocalizations.of(context)!.equalizerSettingsTitle,
+                    icon: Icons.graphic_eq,
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        _buildSlideRouteTransition(
+                          playerScreen,
+                          const EqualizerSettingsScreen(),
+                          routeSettings: const RouteSettings(
+                            name: EqualizerSettingsScreen.routeName,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
             ],
           ),
         ),

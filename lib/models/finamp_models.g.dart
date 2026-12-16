@@ -449,6 +449,19 @@ class FinampSettingsAdapter extends TypeAdapter<FinampSettings> {
             ? 90
             : (fields[150] as num).toInt(),
         useAndroidGainEffect: fields[149] == null ? true : fields[149] as bool,
+        equalizerEnabled: fields[167] == null ? false : fields[167] as bool,
+        equalizerBandGains: fields[168] == null
+            ? []
+            : (fields[168] as List).cast<double>(),
+        equalizerCustomGains: fields[169] == null
+            ? []
+            : (fields[169] as List).cast<double>(),
+        equalizerActivePresetId: fields[170] == null
+            ? ''
+            : fields[170] as String,
+        volumeBoostDb: fields[171] == null
+            ? 0.0
+            : (fields[171] as num).toDouble(),
         deviceId: fields[152] == null ? 'unset' : fields[152] as String,
         clientCertificate: fields[151] == null
             ? DefaultSettings.clientCertificate
@@ -494,7 +507,7 @@ class FinampSettingsAdapter extends TypeAdapter<FinampSettings> {
   @override
   void write(BinaryWriter writer, FinampSettings obj) {
     writer
-      ..writeByte(155)
+      ..writeByte(160)
       ..writeByte(0)
       ..write(obj.isOffline)
       ..writeByte(1)
@@ -804,7 +817,17 @@ class FinampSettingsAdapter extends TypeAdapter<FinampSettings> {
       ..writeByte(165)
       ..write(obj.followRedirects)
       ..writeByte(166)
-      ..write(obj.playerQueueLimit);
+      ..write(obj.playerQueueLimit)
+      ..writeByte(167)
+      ..write(obj.equalizerEnabled)
+      ..writeByte(168)
+      ..write(obj.equalizerBandGains)
+      ..writeByte(169)
+      ..write(obj.equalizerCustomGains)
+      ..writeByte(170)
+      ..write(obj.equalizerActivePresetId)
+      ..writeByte(171)
+      ..write(obj.volumeBoostDb);
   }
 
   @override

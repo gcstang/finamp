@@ -110,7 +110,14 @@ class EqualizerInfoTile extends StatelessWidget {
 /// The vertical slider is a regular horizontal [Slider] inside a
 /// [RotatedBox] — gestures and hit-testing rotate with it, and the slider's
 /// semantics (including TalkBack's increase/decrease actions) keep working.
-class _VerticalEqualizerBandSlider extends ConsumerWidget {
+///
+/// While dragging, the thumb is driven by local state instead of settings:
+/// it tracks the finger exactly, settings are written at most every
+/// [_liveFeedbackInterval] so the audio audibly follows the drag, and once
+/// more when the drag ends. Deriving the thumb from the settings provider on
+/// every tick would lag the gesture by the Hive write + rebuild round-trip,
+/// which is what made the old slider feel jumpy.
+class _VerticalEqualizerBandSlider extends ConsumerStatefulWidget {
   const _VerticalEqualizerBandSlider({
     required this.band,
     required this.minDecibels,
@@ -122,18 +129,42 @@ class _VerticalEqualizerBandSlider extends ConsumerWidget {
   final double maxDecibels;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_VerticalEqualizerBandSlider> createState() =>
+      _VerticalEqualizerBandSliderState();
+}
+
+class _VerticalEqualizerBandSliderState
+    extends ConsumerState<_VerticalEqualizerBandSlider> {
+  /// How often an in-flight drag writes its value back to settings, so the
+  /// equalizer audibly follows the finger without a Hive write per frame.
+  static const Duration _liveFeedbackInterval = Duration(milliseconds: 120);
+
+  /// The value being dragged, or null while the slider is idle. While set,
+  /// this — not the settings value — drives the thumb and the dB readout.
+  double? _dragValue;
+
+  /// Wall-clock time of the last throttled settings write during the current
+  /// drag; null forces the next [Slider.onChanged] to write immediately.
+  int? _lastFeedbackWriteMs;
+
+  @override
+  Widget build(BuildContext context) {
     final savedGains = ref.watch(finampSettingsProvider.equalizerBandGains);
-    final gainDecibels =
-        band.index < savedGains.length ? savedGains[band.index] : 0.0;
-    final clampedGain = gainDecibels.clamp(minDecibels, maxDecibels);
+    final gainDecibels = widget.band.index < savedGains.length
+        ? savedGains[widget.band.index]
+        : 0.0;
+    final clampedGain = gainDecibels.clamp(
+      widget.minDecibels,
+      widget.maxDecibels,
+    );
+    final displayedGain = _dragValue ?? clampedGain;
 
     return Expanded(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            "${clampedGain >= 0 ? "+" : ""}${clampedGain.toStringAsFixed(1)} dB",
+            "${displayedGain >= 0 ? "+" : ""}${displayedGain.toStringAsFixed(1)} dB",
             style: Theme.of(context).textTheme.labelMedium,
           ),
           SizedBox(
@@ -154,24 +185,33 @@ class _VerticalEqualizerBandSlider extends ConsumerWidget {
               child: RotatedBox(
                 quarterTurns: -1,
                 child: Slider(
-                  min: minDecibels,
-                  max: maxDecibels,
-                  value: clampedGain,
-                  divisions: (maxDecibels - minDecibels) <= 0
+                  min: widget.minDecibels,
+                  max: widget.maxDecibels,
+                  value: displayedGain,
+                  // 0.1 dB grid: fine enough to feel continuous (a step is
+                  // well under a pixel on the 240 px track) yet it keeps
+                  // stored values on the same 0.1 dB rounding the presets
+                  // use, so preset values no longer sit between snap points
+                  // and get knocked off on the first drag.
+                  divisions: (widget.maxDecibels - widget.minDecibels) <= 0
                       ? null
-                      : ((maxDecibels - minDecibels) * 2).round().clamp(1, 200),
-                  label: "${clampedGain.toStringAsFixed(1)} dB",
-                  onChanged: _setBandGain,
+                      : ((widget.maxDecibels - widget.minDecibels) * 10)
+                            .round()
+                            .clamp(1, 1000),
+                  label: "${displayedGain.toStringAsFixed(1)} dB",
+                  onChanged: _onDragUpdate,
+                  onChangeStart: _onDragStart,
+                  onChangeEnd: _onDragEnd,
                 ),
               ),
             ),
           ),
           GestureDetector(
-            onLongPress: () => _setBandGain(0.0),
+            onLongPress: () => _commitBandGain(0.0),
             child: Padding(
               padding: const EdgeInsets.only(top: 4.0),
               child: Text(
-                formatFrequency(band.centerFrequencyHz),
+                formatFrequency(widget.band.centerFrequencyHz),
                 style: Theme.of(context).textTheme.labelMedium,
               ),
             ),
@@ -181,19 +221,52 @@ class _VerticalEqualizerBandSlider extends ConsumerWidget {
     );
   }
 
-  void _setBandGain(double value) {
-    // Settings are the source of truth: rebuild the list from the current
-    // settings (padded with 0 dB up to this band's index) and write it back.
+  void _onDragStart(double value) {
+    setState(() {
+      _dragValue = value;
+      // Write the first movement immediately so the audio responds as soon
+      // as the drag starts.
+      _lastFeedbackWriteMs = null;
+    });
+  }
+
+  void _onDragUpdate(double value) {
+    setState(() => _dragValue = value);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (_lastFeedbackWriteMs == null ||
+        now - _lastFeedbackWriteMs! >= _liveFeedbackInterval.inMilliseconds) {
+      _lastFeedbackWriteMs = now;
+      _commitBandGain(value);
+    }
+  }
+
+  void _onDragEnd(double value) {
+    setState(() => _dragValue = null);
+    _commitBandGain(value);
+  }
+
+  /// Writes [value] to settings as this band's gain, rounded to the 0.1 dB
+  /// grid the presets use. Settings are the source of truth: rebuild the
+  /// list from the current settings (padded with 0 dB up to this band's
+  /// index) and write it back.
+  void _commitBandGain(double value) {
     final gains = List<double>.of(
       FinampSettingsHelper.finampSettings.equalizerBandGains,
     );
-    while (gains.length <= band.index) {
+    while (gains.length <= widget.band.index) {
       gains.add(0.0);
     }
-    gains[band.index] = value;
+    gains[widget.band.index] =
+        (value.clamp(widget.minDecibels, widget.maxDecibels) * 10)
+            .roundToDouble() /
+        10;
     FinampSetters.setEqualizerBandGains(gains);
-    // A manual edit means no preset represents these gains anymore.
-    FinampSetters.setEqualizerActivePresetId('');
+    // A manual edit means no preset represents these gains anymore. The
+    // setter always hits Hive, so skip it once the id is already cleared —
+    // every throttled drag tick would otherwise double the writes.
+    if (FinampSettingsHelper.finampSettings.equalizerActivePresetId != '') {
+      FinampSetters.setEqualizerActivePresetId('');
+    }
   }
 }
 

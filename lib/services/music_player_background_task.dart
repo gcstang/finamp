@@ -26,6 +26,8 @@ import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
 
 import 'android_auto_helper.dart';
+import 'cast/cast_backend.dart';
+import 'cast/cast_service.dart';
 import 'equalizer_state.dart';
 import 'finamp_settings_helper.dart';
 import 'metadata_provider.dart';
@@ -192,6 +194,12 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
   List<int> get shuffleIndices => _player.shuffleIndices;
   List<AudioSource> get audioSources => _player.audioSources;
+  bool get shuffleModeEnabled => _player.shuffleModeEnabled;
+
+  /// True while a cast session owns playback. Resolved lazily so this handler
+  /// works regardless of CastService registration order.
+  bool get _castModeActive =>
+      GetIt.instance.isRegistered<CastService>() && GetIt.instance<CastService>().castModeActive.value;
 
   double iosBaseVolumeGainFactor = 1.0;
   late final PlayerVolumeController _volume = PlayerVolumeController(_player);
@@ -504,6 +512,9 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     // Propagate all events from the audio player to AudioService clients.
     int? replayQueueIndex;
     _player.playbackEventStream.listen((event) async {
+      // Cast mode: the local player is frozen; don't let its stale events
+      // clobber the mirrored cast state (CastService emits that instead).
+      if (_castModeActive) return;
       final playerSequence = _player.sequenceState.sequence;
       if (playerSequence.isNotEmpty) {
         if (event.currentIndex != replayQueueIndex) {
@@ -619,6 +630,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
     // But sleepTimer doesn't want to listen on queue changes
     mediaItem.distinct().listen((currentTrack) {
+      // Cast mode mirrors the cast track into mediaItem, but the sleep timer
+      // is about local playback and is disabled while casting (plan decision
+      // 2026-12-16 #6).
+      if (_castModeActive) return;
       sleepTimer?.onTrackCompleted(trackEndedNormally: false, track: currentTrack);
     });
 
@@ -731,6 +746,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
   @override
   Future<void> play({bool disableFade = false}) async {
+    if (_castModeActive) {
+      await GetIt.instance<CastService>().play();
+      return;
+    }
     _audioServiceBackgroundTaskLogger.info(
       "play() start: disableFade=$disableFade, playing=${_player.playing}, fadeDirection=${fadeState.value.fadeDirection}, currentIndex=${_player.currentIndex}, position=${_player.position}",
     );
@@ -780,6 +799,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
   @override
   Future<void> pause({bool disableFade = false}) async {
+    if (_castModeActive) {
+      await GetIt.instance<CastService>().pause();
+      return;
+    }
     _audioServiceBackgroundTaskLogger.info(
       "pause() start: disableFade=$disableFade, playing=${_player.playing}, fadeDirection=${fadeState.value.fadeDirection}, currentIndex=${_player.currentIndex}, position=${_player.position}",
     );
@@ -885,6 +908,13 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   }
 
   Future<void> togglePlayback() {
+    if (_castModeActive) {
+      // Cast mode: the local player is frozen — its state can't decide
+      // play vs pause. The receiver's mirrored state does.
+      final castPlaying =
+          GetIt.instance<CastService>().sessionState.value?.playerState == CastPlayerState.playing;
+      return castPlaying ? pause() : play();
+    }
     if (_player.playing && fadeState.value.fadeDirection != FadeDirection.fadeOut) {
       return pause();
     } else {
@@ -895,6 +925,12 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   @override
   Future<void> stop() async {
     try {
+      if (_castModeActive) {
+        // Cast mode: stop the receiver. Don't touch the local queue — it
+        // backs the contentId mirror mapping.
+        await GetIt.instance<CastService>().stop();
+        return;
+      }
       _audioServiceBackgroundTaskLogger.info("Audio service received stop command");
 
       if (FinampSettingsHelper.finampSettings.clearQueueOnStopEvent) {
@@ -910,6 +946,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   }
 
   Future<void> stopPlayback() async {
+    if (_castModeActive) {
+      await GetIt.instance<CastService>().stop();
+      return;
+    }
     try {
       if (sleepTimer != null) {
         _audioServiceBackgroundTaskLogger.info("Stopping playback with active sleep timer");
@@ -952,6 +992,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
   @override
   Future<void> skipToPrevious({bool forceSkip = false}) async {
+    if (_castModeActive) {
+      await GetIt.instance<CastService>().skipToPrevious();
+      return;
+    }
     _audioServiceBackgroundTaskLogger.fine(
       "skipToPrevious() start: forceSkip=$forceSkip, playing=${_player.playing}, fadeDirection=${fadeState.value.fadeDirection}, hasPrevious=${_player.hasPrevious}, loopMode=${_player.loopMode}, currentIndex=${_player.currentIndex}, position=${_player.position}",
     );
@@ -988,6 +1032,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
   @override
   Future<void> skipToNext() async {
+    if (_castModeActive) {
+      await GetIt.instance<CastService>().skipToNext();
+      return;
+    }
     _audioServiceBackgroundTaskLogger.fine(
       "skipToNext() start: playing=${_player.playing}, fadeDirection=${fadeState.value.fadeDirection}, hasNext=${_player.hasNext}, loopMode=${_player.loopMode}, currentIndex=${_player.currentIndex}, position=${_player.position}",
     );
@@ -1049,6 +1097,10 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
 
   @override
   Future<void> seek(Duration position) async {
+    if (_castModeActive) {
+      await GetIt.instance<CastService>().seek(position);
+      return;
+    }
     try {
       await _player.seek(position);
     } catch (e) {
@@ -1289,6 +1341,9 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   }
 
   Future<void> refreshPlaybackStateAndMediaNotification() async {
+    // Cast mode: the mirrored cast state is newer than anything the local
+    // player can produce; don't clobber it.
+    if (_castModeActive) return;
     // re-trigger the playbackState update to update the notification
     final event = _transformEvent(_player.playbackEvent);
     return playbackState.add(event);
@@ -1509,9 +1564,60 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     );
   }
 
-  int? get queueIndex => _player.shuffleModeEnabled && shuffleIndices.isNotEmpty && _player.currentIndex != null
-      ? shuffleIndices.indexOf(_player.currentIndex!)
-      : _player.currentIndex;
+  /// Cast mode: emit a synthesized [PlaybackState] describing the receiver,
+  /// so the notification and progress UI follow the cast session while the
+  /// local player stays paused. Called by [CastService] on receiver state
+  /// changes; only meaningful while cast mode is active.
+  ///
+  /// [queueIndex] is the FULL-queue index of the active track (resolved by
+  /// CastService from the contentId mirror — the receiver's own queueIndex
+  /// is unreliable through the plugin). QueueService interprets it against
+  /// the local queue, so it must be in full-queue space.
+  void emitCastPlaybackState(CastSessionState castState, {int? queueIndex}) {
+    final playing = castState.playerState == CastPlayerState.playing;
+    playbackState.add(
+      PlaybackState(
+        // Minimal control set: shuffle/repeat are fixed when the queue is
+        // pushed (the Cast protocol has no shuffle for queues); the favorite
+        // toggle is omitted for v1.
+        controls: [
+          MediaControl.skipToPrevious,
+          if (playing) MediaControl.pause else MediaControl.play,
+          MediaControl.skipToNext,
+          if (FinampSettingsHelper.finampSettings.showStopButtonOnMediaNotification)
+            MediaControl.stop.copyWith(androidIcon: "drawable/baseline_stop_24"),
+        ],
+        systemActions: FinampSettingsHelper.finampSettings.showSeekControlsOnMediaNotification
+            ? const {MediaAction.seek, MediaAction.seekForward, MediaAction.seekBackward}
+            : {},
+        androidCompactActionIndices: const [0, 1, 2],
+        processingState: switch (castState.playerState) {
+          CastPlayerState.playing || CastPlayerState.paused => AudioProcessingState.ready,
+          CastPlayerState.buffering => AudioProcessingState.buffering,
+          CastPlayerState.idle => AudioProcessingState.idle,
+          CastPlayerState.unknown => AudioProcessingState.idle,
+        },
+        playing: playing,
+        updatePosition: castState.position,
+        bufferedPosition: castState.position,
+        speed: 1.0,
+        queueIndex: queueIndex,
+        shuffleMode: AudioServiceShuffleMode.none,
+        repeatMode: AudioServiceRepeatMode.none,
+      ),
+    );
+  }
+
+  int? get queueIndex {
+    if (_castModeActive) {
+      // Cast mode: the contentId-resolved full-queue index is the source of
+      // truth (the receiver's own queueIndex is unreliable — see CastService).
+      return GetIt.instance<CastService>().castCurrentFullIndex;
+    }
+    return _player.shuffleModeEnabled && shuffleIndices.isNotEmpty && _player.currentIndex != null
+        ? shuffleIndices.indexOf(_player.currentIndex!)
+        : _player.currentIndex;
+  }
   SequenceState get sequenceState => _player.sequenceState;
   double get volume => (_volume._internalVolume * 100).roundToDouble() / 100;
   bool get paused => !_player.playing;

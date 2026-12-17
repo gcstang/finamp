@@ -1450,6 +1450,56 @@ class QueueService {
     return _currentTrackStream;
   }
 
+  /// Cast mode: adopt [track] as the UI's current track without touching the
+  /// local player (which stays paused while casting). Mirrors the
+  /// track-change side effects of the normal path: the current-track stream
+  /// (player screen / now playing bar / lyrics) and the handler's mediaItem
+  /// (notification), including the album-art refresh.
+  ///
+  /// v1 scope: `_currentQueueIndex` and the handler's `queue` stream are
+  /// deliberately NOT updated — they'd desync from the frozen local player,
+  /// and the normal path re-syncs them when casting stops. See
+  /// docs/chromecast-plan.md phase 3.
+  void onCastCurrentTrackChanged(FinampQueueItem? track) {
+    _currentTrack = track;
+    if (track != null) {
+      track.type = QueueItemQueueType.currentTrack;
+    }
+    _currentTrackStream.add(track);
+
+    var currentMediaItem = track?.item;
+    if (currentMediaItem == null) return;
+
+    final item = jellyfin_models.BaseItemDto.fromJson(currentMediaItem.extras!["itemJson"] as Map<String, dynamic>);
+    final artRequest = AlbumImageRequest(item: item);
+
+    void updateMediaItem(AlbumImageInfo latest, bool force) async {
+      var artUri = latest.uri;
+      if (artUri == null) {
+        // replace with placeholder art
+        final applicationSupportDirectory = await getApplicationSupportDirectory();
+        artUri = Uri.file(path_helper.join(applicationSupportDirectory.absolute.path, Assets.images.albumWhite.path));
+      }
+      // player images should always be either the placeholder image, downloaded images, or loaded from the image cache.
+      assert(artUri.scheme == "file");
+      // use content provider for handling media art on Android
+      if (Platform.isAndroid) {
+        final packageInfo = await PackageInfo.fromPlatform();
+        artUri = Uri(scheme: "content", host: packageInfo.packageName, path: artUri.path);
+      }
+      if (!force && _audioHandler.mediaItem.valueOrNull?.id != currentMediaItem?.id) return;
+      currentMediaItem = currentMediaItem?.copyWith(artUri: artUri);
+      _audioHandler.mediaItem.add(currentMediaItem);
+    }
+
+    _latestAlbumImage?.close();
+    _latestAlbumImage = _providers.listen(
+      albumImageProvider(artRequest),
+      (_, latest) => updateMediaItem(latest, false),
+    );
+    updateMediaItem(_providers.read(albumImageProvider(artRequest)), true);
+  }
+
   FinampQueueItem? getCurrentTrack() {
     return _currentTrack;
   }

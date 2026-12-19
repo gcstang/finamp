@@ -231,10 +231,9 @@ class CastService {
     try {
       await _pushCurrentQueue(handler, startIndex: startIndex, startPosition: startPosition);
       _logger.info("startCasting: queue pushed");
-      // Insurance in case the receiver doesn't auto-start the loaded queue:
-      // a no-op if it is already playing.
-      await play();
-      _logger.info("startCasting: play issued");
+      // Deliberately NO play() here: the queue is handed to the receiver
+      // loaded-but-not-playing, and playback starts when the user presses
+      // play (the phone's transport routes to the receiver in cast mode).
     } catch (e, st) {
       _logger.severe("queue push failed; releasing cast mode", e, st);
       castModeActive.value = false;
@@ -242,16 +241,17 @@ class CastService {
     }
   }
 
-  /// Release cast mode and end the session. The local player stays paused
-  /// where it was; resuming/position-sync on stop is a phase 5 decision.
   /// Release cast mode and end the session.
   ///
-  /// [resumeLocalPlayback]: when true (user-initiated stop from the picker),
-  /// continue on the phone at the receiver's current track + position instead
-  /// of leaving the local player paused where casting started. Receiver-side
-  /// disconnects never resume — the user may have stopped for silence.
-  Future<void> stopCasting({bool resumeLocalPlayback = false}) async {
-    _logger.info("stopCasting (resumeLocal=$resumeLocalPlayback)");
+  /// [handOffPosition]: when true (user-initiated stop from the picker),
+  /// position the phone at the receiver's current track + position instead of
+  /// leaving it paused where casting started — but deliberately *without*
+  /// starting playback. Stopping a cast must never make music start on its
+  /// own; the user presses play to continue on the phone. Receiver-side
+  /// disconnects never touch the local player — the user may have stopped for
+  /// silence.
+  Future<void> stopCasting({bool handOffPosition = false}) async {
+    _logger.info("stopCasting (handOffPosition=$handOffPosition)");
     final resumeIndex = _castCurrentFullIndex;
     final resumePosition = sessionState.value?.position;
 
@@ -266,19 +266,19 @@ class CastService {
     _sessionSub = null;
     await disconnect();
 
-    if (resumeLocalPlayback && resumeIndex != null) {
+    if (handOffPosition && resumeIndex != null) {
       final handler = GetIt.instance<MusicPlayerBackgroundTask>();
       try {
         // Cast mode is already released, so these route locally. The local
         // queue was never torn down, so the index is still valid (unless the
-        // queue was edited mid-cast — hence the catch).
+        // queue was edited mid-cast — hence the catch). Seek only: the phone
+        // waits paused for the user — no auto-play on stop.
         await handler.skipToIndex(resumeIndex);
         if (resumePosition != null && resumePosition > Duration.zero) {
           await handler.seek(resumePosition);
         }
-        await handler.play();
       } catch (e, st) {
-        _logger.severe("resume-on-stop failed", e, st);
+        _logger.severe("position hand-off on stop failed", e, st);
       }
     }
   }
@@ -320,6 +320,7 @@ class CastService {
     MusicPlayerBackgroundTask handler, {
     required int startIndex,
     required Duration startPosition,
+    bool autoPlayFirst = false,
   }) async {
     // Effective playback order: shuffle-aware ordering of the queue's tags.
     // shuffleIndices[k] is the sequence index played at position k (same
@@ -367,6 +368,7 @@ class CastService {
       window,
       startIndex: 0,
       startPosition: startPosition,
+      autoPlayFirst: autoPlayFirst,
     );
   }
 
@@ -462,11 +464,39 @@ class CastService {
     List<CastTrack> tracks, {
     required int startIndex,
     Duration startPosition = Duration.zero,
+    bool autoPlayFirst = false,
   }) async {
     // Gated on the explicit cast flag, not the mirrored connection state —
     // if the plugin's session stream fails to emit, commands must still route.
     if (!supported || !castModeActive.value) return;
-    await _backend.loadQueue(tracks, startIndex: startIndex, startPosition: startPosition);
+    await _backend.loadQueue(
+      tracks,
+      startIndex: startIndex,
+      startPosition: startPosition,
+      autoPlayFirst: autoPlayFirst,
+    );
+  }
+
+  /// Re-push the handler's current queue to the receiver, starting at the
+  /// local current track, and start playing it.
+  ///
+  /// Used when the local queue is replaced during a cast session (the user
+  /// tapped a different song): without this the receiver keeps playing the
+  /// snapshot pushed at cast start. No-op when not casting.
+  Future<void> repushCurrentQueue() async {
+    if (!supported || !castModeActive.value) return;
+    final handler = GetIt.instance<MusicPlayerBackgroundTask>();
+    if (handler.sequenceState.sequence.isEmpty) return;
+    final startIndex = handler.localQueueIndex ?? 0;
+    _logger.info("repushCurrentQueue: local queue changed mid-cast; startIndex=$startIndex");
+    // Fresh window state — the previous window/index map belonged to the old queue.
+    _castQueueReceiverEnd = 0;
+    _lastExtendedFullIndex = null;
+    _extensionInFlight = false;
+    _castCurrentFullIndex = null;
+    _lastCastContentId = null;
+    // autoPlayFirst: the user picked this song to hear it now.
+    await _pushCurrentQueue(handler, startIndex: startIndex, startPosition: Duration.zero, autoPlayFirst: true);
   }
 
   // --- Transport pass-throughs (no-ops when not casting) ---
@@ -535,6 +565,7 @@ class _NoopCastBackend implements CastBackend {
     List<CastTrack> tracks, {
     required int startIndex,
     Duration startPosition = Duration.zero,
+    bool autoPlayFirst = false,
   }) async {}
 
   @override

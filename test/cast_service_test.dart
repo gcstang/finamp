@@ -46,6 +46,7 @@ class FakeCastBackend implements CastBackend {
     List<CastTrack> tracks, {
     required int startIndex,
     Duration startPosition = Duration.zero,
+    bool autoPlayFirst = false,
   }) async {}
   @override
   Future<void> insertQueueItems(List<CastTrack> tracks) async {

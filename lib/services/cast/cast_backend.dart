@@ -153,10 +153,13 @@ abstract class CastBackend {
 
   /// Replace the receiver's whole queue. [startIndex]/[startPosition] pick
   /// where playback begins (the locally-playing track + position).
+  /// [autoPlayFirst]: true starts the queue immediately (first item autoplay);
+  /// false loads it loaded-but-paused and leaves starting it to the sender.
   Future<void> loadQueue(
     List<CastTrack> tracks, {
     required int startIndex,
     Duration startPosition = Duration.zero,
+    bool autoPlayFirst = false,
   });
 
   /// Insert [tracks] after the receiver's currently-playing item. Callers

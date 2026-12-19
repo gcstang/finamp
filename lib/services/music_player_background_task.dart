@@ -1614,9 +1614,25 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
       // truth (the receiver's own queueIndex is unreliable — see CastService).
       return GetIt.instance<CastService>().castCurrentFullIndex;
     }
-    return _player.shuffleModeEnabled && shuffleIndices.isNotEmpty && _player.currentIndex != null
-        ? shuffleIndices.indexOf(_player.currentIndex!)
-        : _player.currentIndex;
+    return localQueueIndex;
+  }
+
+  /// The local player's current-track index in the effective playback order,
+  /// regardless of cast mode. [queueIndex] reports the *receiver's* index
+  /// while casting, but CastService needs the local one to re-push the queue
+  /// when the local queue changes mid-cast (e.g. the user taps a song).
+  int? get localQueueIndex =>
+      _player.shuffleModeEnabled && shuffleIndices.isNotEmpty && _player.currentIndex != null
+          ? shuffleIndices.indexOf(_player.currentIndex!)
+          : _player.currentIndex;
+
+  /// Re-push the (just-replaced) local queue to the receiver if a cast session
+  /// is active, so the speaker follows a mid-cast track selection instead of
+  /// keeping the queue snapshot pushed at cast start. No-op when not casting.
+  /// QueueService calls this after replacing the queue.
+  Future<void> repushCastQueueIfNeeded() async {
+    if (!_castModeActive) return;
+    await GetIt.instance<CastService>().repushCurrentQueue();
   }
   SequenceState get sequenceState => _player.sequenceState;
   double get volume => (_volume._internalVolume * 100).roundToDouble() / 100;

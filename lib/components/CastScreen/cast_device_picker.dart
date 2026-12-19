@@ -79,9 +79,10 @@ class _CastDevicePickerSheetState extends State<_CastDevicePickerSheet> {
                       TextButton(
                         onPressed: () async {
                           Navigator.pop(context);
-                          // User-initiated stop: continue on the phone at the
-                          // receiver's current track + position.
-                          await castService.stopCasting(resumeLocalPlayback: true);
+                          // User-initiated stop: hand the receiver's track +
+                          // position back to the phone, paused — the user
+                          // presses play to continue. Never auto-start.
+                          await castService.stopCasting(handOffPosition: true);
                         },
                         child: Text(l10n.stopCasting),
                       ),

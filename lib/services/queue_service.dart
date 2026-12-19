@@ -979,6 +979,19 @@ class QueueService {
       // this will run _queueFromConcatenatingAudioSource();
       await setPlaybackOrder(order, shuffleOrder: shuffleOrder);
 
+      // Casting: the receiver is still playing the queue snapshot pushed at
+      // cast start. Re-push the new queue — starting at the track the user
+      // just picked — so the speaker follows this selection instead of
+      // requiring a re-cast. Awaited so the receiver has the new queue before
+      // the play() below fires. No-op when not casting.
+      if (beginPlaying) {
+        try {
+          await _audioHandler.repushCastQueueIfNeeded();
+        } catch (e, st) {
+          _queueServiceLogger.severe("cast re-push after queue replacement failed", e, st);
+        }
+      }
+
       if (beginPlaying) {
         // don't await this, because it will not return until playback is finished
         unawaited(_audioHandler.play(disableFade: true));

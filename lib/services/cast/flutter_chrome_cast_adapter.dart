@@ -149,9 +149,15 @@ class FlutterChromeCastAdapter implements CastBackend {
     List<CastTrack> tracks, {
     required int startIndex,
     Duration startPosition = Duration.zero,
+    bool autoPlayFirst = false,
   }) async {
-    final items = _toQueueItems(tracks);
-    _logger.info("queueLoadItems: ${items.length} items, startIndex=$startIndex, startPosition=$startPosition");
+    // Unless the caller wants immediate playback, mark the first item
+    // autoplay=false so the receiver loads loaded-but-paused and the sender
+    // decides when to play. See _toQueueItems / _AutoPlayAwareQueueItem.
+    final items = _toQueueItems(tracks, suppressAutoplayOnFirst: !autoPlayFirst);
+    _logger.info(
+      "queueLoadItems: ${items.length} items, startIndex=$startIndex, startPosition=$startPosition, autoPlayFirst=$autoPlayFirst",
+    );
     await _client.queueLoadItems(
       items,
       options: GoogleCastQueueLoadOptions(
@@ -171,9 +177,21 @@ class FlutterChromeCastAdapter implements CastBackend {
     _logger.info("queueInsertItems completed");
   }
 
-  List<GoogleCastQueueItem> _toQueueItems(List<CastTrack> tracks) => tracks
-      .map(
-        (track) => GoogleCastQueueItem(
+  /// Converts [tracks] into plugin queue items.
+  ///
+  /// [suppressAutoplayOnFirst] marks the first item `autoplay=false` so the
+  /// receiver loads the queue without auto-starting playback — the user
+  /// presses play to begin. Only the first item is marked: per the Cast SDK,
+  /// the first item's autoplay decides whether a queue load begins playing,
+  /// while later items keep `autoplay=true` so the queue still auto-advances
+  /// between tracks. Inserted extension chunks never suppress (all future).
+  List<GoogleCastQueueItem> _toQueueItems(
+    List<CastTrack> tracks, {
+    bool suppressAutoplayOnFirst = false,
+  }) =>
+      tracks.asMap().entries.map((entry) {
+        final track = entry.value;
+        return _AutoPlayAwareQueueItem(
           mediaInformation: GoogleCastMediaInformation(
             // Finamp's queue-item id — echoed back in media status so
             // receiver state maps onto the local queue.
@@ -191,11 +209,11 @@ class FlutterChromeCastAdapter implements CastBackend {
             ),
             hlsSegmentFormat: track.isHls ? CastHlsSegmentFormat.fmp4 : null,
           ),
+          autoPlay: !(suppressAutoplayOnFirst && entry.key == 0),
           // Pre-buffer hint for smoother transitions on the default receiver.
           preLoadTime: track.preLoadTime,
-        ),
-      )
-      .toList();
+        );
+      }).toList();
 
   @override
   Future<void> play() => _client.play();
@@ -247,4 +265,29 @@ class FlutterChromeCastAdapter implements CastBackend {
         CastMediaPlayerState.idle => CastPlayerState.idle,
         _ => CastPlayerState.unknown,
       };
+}
+
+/// A [GoogleCastQueueItem] whose [autoPlay] flag reaches the native side on
+/// both platforms.
+///
+/// Plugin bug (flutter_chrome_cast 2.0.0): `GoogleCastQueueItem.toMap()`
+/// serializes the flag only under the key `autoplay`. iOS reads `autoplay`
+/// (correct), but the Android native side (`QueueItemsExtensions.kt`) reads
+/// `map["autoPlay"]` — a key that is never present — so Android always falls
+/// back to `setAutoplay(true)` and the receiver auto-plays every loaded queue
+/// even when the app asked it not to. This subclass adds the `autoPlay` key
+/// Android reads while keeping `autoplay` for iOS.
+class _AutoPlayAwareQueueItem extends GoogleCastQueueItem {
+  _AutoPlayAwareQueueItem({
+    required super.mediaInformation,
+    super.autoPlay,
+    super.preLoadTime,
+  });
+
+  @override
+  Map<String, dynamic> toMap() {
+    final map = super.toMap(); // 'autoplay' — read by the iOS native side
+    map['autoPlay'] = autoPlay; // 'autoPlay' — read by the Android native side
+    return map;
+  }
 }

@@ -36,6 +36,12 @@ class CastService {
   /// Cached receiver playback state for synchronous UI reads.
   final ValueNotifier<CastSessionState?> sessionState = ValueNotifier(null);
 
+  /// Latest REAL speaker (device) volume (0.0–1.0) observed from the cast
+  /// session. Null until the first real reading. Never seeded from media
+  /// status — its "volume" field is the stream (fade) volume, not the device
+  /// volume (2026-12-20 incident — see docs/chromecast-plan.md).
+  final ValueNotifier<double?> deviceVolume = ValueNotifier(null);
+
   /// True from the moment a cast session takes over the UI until it is
   /// released (user stops casting, or the receiver drops the session). While
   /// true, the player handler routes transport commands to the receiver and
@@ -132,6 +138,12 @@ class CastService {
     _backend.sessionStateStream.listen(
       (state) => sessionState.value = state,
       onError: (Object e) => _logger.warning("sessionStateStream error", e),
+    );
+    _backend.deviceVolumeStream.listen(
+      (volume) {
+        if (volume != null) deviceVolume.value = volume;
+      },
+      onError: (Object e) => _logger.warning("deviceVolumeStream error", e),
     );
   }
 
@@ -516,6 +528,11 @@ class CastService {
   /// Volume of the Cast device (the speaker), 0.0–1.0.
   Future<void> setDeviceVolume(double volume) => _transport("setVolume", () => _backend.setDeviceVolume(volume));
 
+  /// Reads the speaker's current device volume on demand (fresh native read
+  /// of `CastSession.getVolume()`). Null when no session is connected. The
+  /// only number a volume command may be built from.
+  Future<double?> readDeviceVolume() => _backend.readDeviceVolume();
+
   Future<void> _transport(String command, Future<void> Function() action) async {
     // Gated on the explicit cast flag (see pushQueue) — a missing connection
     // state event must not silently swallow user commands.
@@ -591,4 +608,10 @@ class _NoopCastBackend implements CastBackend {
 
   @override
   Future<void> setDeviceVolume(double volume) async {}
+
+  @override
+  Stream<double?> get deviceVolumeStream => const Stream<double?>.empty();
+
+  @override
+  Future<double?> readDeviceVolume() async => null;
 }

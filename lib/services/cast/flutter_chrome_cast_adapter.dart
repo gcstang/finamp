@@ -4,6 +4,7 @@ import 'dart:io';
 // The ONLY file in the app allowed to import the Cast plugin. The umbrella
 // import is deliberate: this file is the plugin's containment boundary, and
 // selective imports would just spread the same surface across several files.
+import 'package:flutter/services.dart';
 import 'package:flutter_chrome_cast/flutter_chrome_cast.dart';
 import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
@@ -97,9 +98,12 @@ class FlutterChromeCastAdapter implements CastBackend {
         contentId: status.mediaInformation?.contentId,
         playerState: _mapPlayerState(status.playerState),
         position: position,
-        // Plugin doc-comment on `volume` is wrong (says "position"); the
-        // field is the device volume, confirmed by isMuted + the session's
-        // currentDeviceVolume.
+        // NOTE: NOT the speaker's device volume — this is
+        // MediaStatus.getStreamVolume(), the stream (fade) volume, which
+        // stays 1.0 unless a fade is applied. Treating it as the device
+        // volume is what blasted the speaker to 100% on 2026-12-20 (see
+        // docs/chromecast-plan.md). The real device volume comes from
+        // [deviceVolumeStream] / [readDeviceVolume] below.
         volume: status.volume.toDouble(),
         muted: status.isMuted,
         queueIndex: _queueIndexOf(status.currentItemId),
@@ -236,8 +240,26 @@ class FlutterChromeCastAdapter implements CastBackend {
   @override
   Future<void> setDeviceVolume(double volume) async {
     // Plugin interface declares this void (fire-and-forget to the native side).
+    // Hardware-verified 2026-12-20: this DOES move the speaker (a command
+    // took it from 5% to 100% — the problem was the number we computed, not
+    // this call).
     _sessions.setDeviceVolume(volume);
   }
+
+  /// Finamp's own native channel (not the plugin's): reads
+  /// `CastSession.getVolume()` — the real device volume, on demand. The
+  /// plugin exposes no fresh device-volume read; its media-status "volume"
+  /// field is the stream (fade) volume, not this.
+  static const MethodChannel _castVolumeChannel =
+      MethodChannel('com.unicornsonlsd.finamp/cast_volume');
+
+  @override
+  Stream<double?> get deviceVolumeStream =>
+      _sessions.currentSessionStream.map((session) => session?.currentDeviceVolume);
+
+  @override
+  Future<double?> readDeviceVolume() =>
+      _castVolumeChannel.invokeMethod<double?>('getCastDeviceVolume');
 
   int? _queueIndexOf(int? itemId) {
     if (itemId == null) return null;

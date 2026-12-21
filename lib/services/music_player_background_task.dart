@@ -667,6 +667,17 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     });
 
     fadeState = BehaviorSubject.seeded(FadeState(fadeVolume: 1.0));
+
+    // Cast volume: flip the audio_service MediaSession between LOCAL and
+    // REMOTE playback info on every cast-mode transition, and keep the
+    // session's displayed volume in sync with real speaker readings, so
+    // hardware volume keys reach the receiver while casting (see the
+    // CastVolume block below).
+    if (GetIt.instance.isRegistered<CastService>()) {
+      final cast = GetIt.instance<CastService>();
+      cast.castModeActive.addListener(() => _onCastModeChanged());
+      cast.deviceVolume.addListener(_onCastDeviceVolumeChanged);
+    }
   }
 
   SleepTimer? get sleepTimer => _timer.value;
@@ -1606,6 +1617,213 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
         repeatMode: AudioServiceRepeatMode.none,
       ),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cast volume: hardware volume keys -> receiver
+  //
+  // Android routes hardware volume keys to the active MediaSession, and
+  // Finamp's audio_service session stays active while casting (it mirrors the
+  // cast state into the notification/lock screen). Left LOCAL-typed, that
+  // session silently swallows the keys into the phone's media stream -- which
+  // is silent, because the local player is paused while casting -- so the
+  // speaker's volume never moves. Marking the session REMOTE while casting
+  // and forwarding the key events to the receiver is the pattern Media3
+  // adopted for CastPlayer (androidx/media#2089; same mechanism as
+  // google/ExoPlayer#5050).
+  //
+  // Safety rules (after the 2026-12-20 incident -- see docs/chromecast-plan.md):
+  //   * The only number a volume command may be built from is a FRESH, REAL
+  //     reading of the speaker's device volume (CastSession.getVolume() via
+  //     the native getCastDeviceVolume channel). The media-status "volume"
+  //     field is the stream (fade) volume -- always 1.0 by default -- and
+  //     using it as the device volume is what blasted the speaker to 100%.
+  //   * Commands can never exceed one step above the real reading
+  //     ([capAboveGenuine]), so no bug can blast a quiet speaker.
+  //   * Both directions move 5% (one step) per press (user request
+  //     2026-12-20).
+  //   * No real reading -> the command is dropped and logged.
+  // ---------------------------------------------------------------------------
+
+  /// Steps on the cast volume scale: the receiver's volume is a continuous
+  /// 0.0-1.0, but the session's volume provider works in discrete steps; 20
+  /// steps = 5% per hardware key press in both directions.
+  static const int _castVolumeSteps = 20;
+
+  final _castVolumeLogger = Logger("CastVolume");
+
+  /// Latest known real device volume step (0-_castVolumeSteps), for display
+  /// in the session's volume provider only. Never the source of a command --
+  /// every command re-reads the speaker first.
+  int _castVolumeIndex = 0;
+
+  /// Whether the audio_service session is currently marked REMOTE for this
+  /// cast. Until a real volume reading arrives at cast start, the session
+  /// stays LOCAL (volume keys stay on the phone -- harmless).
+  bool _castVolumeSessionMarked = false;
+
+  /// Conservative start (user request 2026-12-20, "until this works"):
+  /// every cast start commands the speaker to the lowest audible step (5%),
+  /// so a connect can never be loud -- the user then raises it by hand.
+  /// Flip to false once the behaviour is proven stable, and cast start will
+  /// leave the speaker at its current volume.
+  static const bool _castVolumeConservativeStart = true;
+
+  /// Minimum gap between two volume commands. One physical key press can
+  /// arrive as several system events (hardware-observed 2026-12-20: four
+  /// events in 104ms from a single press), so bursts collapse: one press =
+  /// one command = one step.
+  static const Duration _castVolumeCommandCooldown = Duration(milliseconds: 300);
+
+  DateTime? _lastCastVolumeCommandAt;
+
+  /// Cast-mode transition handler.
+  void _onCastModeChanged() {
+    if (_castModeActive) {
+      unawaited(_initCastVolume());
+    } else {
+      _castVolumeSessionMarked = false;
+      _syncCastVolumePlaybackInfo();
+    }
+  }
+
+  /// Seeds the cast volume state from a real speaker reading and marks the
+  /// session REMOTE. Called at cast start and when a real reading arrives
+  /// late (session events can lag the cast-mode flip).
+  Future<void> _initCastVolume() async {
+    if (!Platform.isAndroid || !_castModeActive || _castVolumeSessionMarked) return;
+    final cast = GetIt.instance<CastService>();
+    final genuine = cast.deviceVolume.value ?? await cast.readDeviceVolume();
+    if (genuine == null) {
+      _castVolumeLogger.warning(
+        "Cast active but no real device volume reading yet; session stays LOCAL "
+        "(volume keys stay on the phone) until one arrives",
+      );
+      return;
+    }
+    if (!_castModeActive) return; // cast stopped while the reading was in flight
+    _castVolumeSessionMarked = true;
+    _castVolumeIndex = (genuine * _castVolumeSteps).round();
+    _castVolumeLogger.info(
+      "Cast volume active: speaker at ${(genuine * 100).round()}% "
+      "(index $_castVolumeIndex/$_castVolumeSteps); session marked REMOTE",
+    );
+    _syncCastVolumePlaybackInfo();
+    if (_castVolumeConservativeStart) {
+      // Conservative start: drop the speaker to the lowest audible step so a
+      // connect can never be loud (user request 2026-12-20). Safe to command
+      // here: castModeActive flips only after waitForConnected().
+      await _commandCastVolume(1, trigger: "conservative cast start (lowest step)");
+    }
+  }
+
+  /// A real device volume reading arrived (session event). Keep the displayed
+  /// volume honest, and activate cast volume if casting started before any
+  /// reading existed.
+  void _onCastDeviceVolumeChanged() {
+    if (!Platform.isAndroid || !_castModeActive) return;
+    final volume = GetIt.instance<CastService>().deviceVolume.value;
+    if (volume == null) return;
+    if (!_castVolumeSessionMarked) {
+      unawaited(_initCastVolume());
+      return;
+    }
+    _castVolumeIndex = (volume * _castVolumeSteps).round();
+    _syncCastVolumePlaybackInfo();
+  }
+
+  /// Pushes the audio_service MediaSession's playback info: REMOTE (carrying
+  /// the current cast volume) while marked and casting, LOCAL otherwise.
+  void _syncCastVolumePlaybackInfo() {
+    if (!Platform.isAndroid) return;
+    if (!_castModeActive || !_castVolumeSessionMarked) {
+      androidPlaybackInfo.add(LocalAndroidPlaybackInfo());
+      return;
+    }
+    androidPlaybackInfo.add(
+      RemoteAndroidPlaybackInfo(
+        volumeControlType: AndroidVolumeControlType.relative,
+        maxVolume: _castVolumeSteps,
+        volume: _castVolumeIndex,
+      ),
+    );
+  }
+
+  /// Hardware volume key while casting (system -> session -> here): one step
+  /// up/down from the speaker's REAL current volume.
+  @override
+  Future<void> androidAdjustRemoteVolume(AndroidVolumeDirection direction) async {
+    if (!_castModeActive) return;
+    final raise = direction.index > 0;
+    final genuine = await GetIt.instance<CastService>().readDeviceVolume();
+    if (genuine == null) {
+      _castVolumeLogger.warning(
+        "volume key (${raise ? 'up' : 'down'}) dropped: no real device volume reading",
+      );
+      return;
+    }
+    final genuineIndex = (genuine * _castVolumeSteps).round();
+    // Computed from the fresh reading -- never from [_castVolumeIndex], which
+    // can be stale (external changes, lagging echoes). One step (5%) per
+    // press in both directions.
+    final target = (genuineIndex + (raise ? 1 : -1)).clamp(0, _castVolumeSteps);
+    await _commandCastVolume(
+      target,
+      trigger: "key ${raise ? 'up' : 'down'}, speaker at ${(genuine * 100).round()}%",
+    );
+  }
+
+  /// Absolute volume from the session's volume provider (e.g. the system
+  /// volume slider while casting): honored, but capped by the same safety
+  /// rule as everything else.
+  @override
+  Future<void> androidSetRemoteVolume(int volumeIndex) async {
+    if (!_castModeActive) return;
+    final genuine = await GetIt.instance<CastService>().readDeviceVolume();
+    if (genuine == null) {
+      _castVolumeLogger.warning(
+        "absolute volume request ($volumeIndex) dropped: no real device volume reading",
+      );
+      return;
+    }
+    final genuineIndex = (genuine * _castVolumeSteps).round();
+    final target = capAboveGenuine(volumeIndex, genuineIndex, _castVolumeSteps);
+    await _commandCastVolume(
+      target,
+      trigger: "absolute $volumeIndex, speaker at ${(genuine * 100).round()}%",
+    );
+  }
+
+  /// Commands [targetIndex] on the cast volume scale, logs it, updates the
+  /// session's displayed volume, and pushes it to the receiver.
+  Future<void> _commandCastVolume(int targetIndex, {required String trigger}) async {
+    final now = DateTime.now();
+    final last = _lastCastVolumeCommandAt;
+    if (last != null && now.difference(last) < _castVolumeCommandCooldown) {
+      _castVolumeLogger.info(
+        "[CastVolume] dropped \"$trigger\" (cooldown: ${now.difference(last).inMilliseconds}ms since last command)",
+      );
+      return;
+    }
+    _lastCastVolumeCommandAt = now;
+    final volume = targetIndex / _castVolumeSteps;
+    _castVolumeIndex = targetIndex;
+    _castVolumeLogger.info(
+      "[CastVolume] $trigger -> command ${(volume * 100).round()}% (index $targetIndex/$_castVolumeSteps)",
+    );
+    _syncCastVolumePlaybackInfo();
+    await GetIt.instance<CastService>().setDeviceVolume(volume);
+  }
+
+  /// The safety cap, as a pure function so it can be unit-tested: no command
+  /// may exceed one step above the speaker's real current volume. This is the
+  /// rule that makes blasting a quiet speaker impossible -- after the
+  /// 2026-12-20 incident, even a phantom "100%" index requesting max could
+  /// only ever reach genuine+1 step.
+  @visibleForTesting
+  static int capAboveGenuine(int requestedIndex, int genuineIndex, int steps) {
+    final capped = requestedIndex < genuineIndex + 1 ? requestedIndex : genuineIndex + 1;
+    return capped.clamp(0, steps);
   }
 
   int? get queueIndex {

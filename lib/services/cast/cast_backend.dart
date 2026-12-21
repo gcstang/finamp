@@ -177,4 +177,16 @@ abstract class CastBackend {
 
   /// Volume of the Cast device (the speaker), 0.0–1.0.
   Future<void> setDeviceVolume(double volume);
+
+  /// Real speaker (device) volume 0.0–1.0 observed from the cast session
+  /// (snapshots at session-event time). Null until the first real reading.
+  /// Never seed this from media status: its "volume" field is the stream
+  /// (fade) volume, not the device volume (2026-12-20 incident — see
+  /// docs/chromecast-plan.md).
+  Stream<double?> get deviceVolumeStream;
+
+  /// Reads the speaker's current device volume (0.0–1.0) on demand, or null
+  /// when no session is connected. Unlike [deviceVolumeStream] (snapshots at
+  /// session-event time) this is fresh — use it before every volume command.
+  Future<double?> readDeviceVolume();
 }

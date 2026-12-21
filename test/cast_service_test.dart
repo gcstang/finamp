@@ -64,8 +64,16 @@ class FakeCastBackend implements CastBackend {
   Future<void> skipToNext() async {}
   @override
   Future<void> skipToPrevious() async {}
+  final List<double> volumeCalls = [];
+
   @override
-  Future<void> setDeviceVolume(double volume) async {}
+  Future<void> setDeviceVolume(double volume) async => volumeCalls.add(volume);
+
+  @override
+  Stream<double?> get deviceVolumeStream => const Stream<double?>.empty();
+
+  @override
+  Future<double?> readDeviceVolume() async => null;
 
   void emitConnection(CastConnectionState state) => _connection.add(state);
 }

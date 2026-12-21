@@ -501,10 +501,15 @@ narrow the sketch above:
   (decision 6).
 - `lib/l10n/app_en.arb` — six new strings + `flutter gen-l10n`; other locales
   fall back to English until translated.
-- **Decision 5 (volume) needed no code:** Finamp has no inline player-screen
-  volume slider, and the plugin's `physicalVolumeButtonsWillControlDeviceVolume:
-  true` (default) already routes hardware volume buttons to the speaker while
-  casting.
+- **Decision 5 (volume) — corrected 2026-12-20:** the original claim that
+  this "needed no code" was wrong on Android: the plugin's
+  `physicalVolumeButtonsWillControlDeviceVolume` is an **iOS-only** option
+  (the Android native side never reads it), and Android's "automatic"
+  volume-key handling requires the sender app's own MediaSession to be
+  inactive while casting — Finamp's stays active (it mirrors cast state
+  into the notification). Fixed in `MusicPlayerBackgroundTask`: while
+  casting, the session is marked REMOTE and volume-key events are forwarded
+  to the receiver. See the debug journal below.
 - Plain `showModalBottomSheet` instead of `showThemedBottomSheet` — the themed
   sheet's sliver API is built around item menus; the picker is a dynamic list.
   Visual unification is polish, not v1.
@@ -600,6 +605,86 @@ these notes exist so the next session doesn't re-derive them.
     Also settled from these logs: the earlier "Carry On vs In the Age"
     order confusion was this same bug — not shuffle (logs show
     `shuffle=false` and the window titles matched the queue list order).
+
+## Debug journal — cast volume fix (2026-12-20)
+
+**Symptom:** hardware volume keys on the phone did nothing while casting —
+the speaker's volume never moved.
+
+**Root cause** (confirmed on hardware via `dumpsys media_session` plus
+key-event testing): Android routes hardware volume keys to the *active*
+MediaSession (google/ExoPlayer#5050; androidx/media#2089). Finamp's
+audio_service session stays active while casting — it mirrors cast state
+into the notification/lock screen — and is LOCAL-typed, so the keys just
+adjusted the phone's `STREAM_MUSIC`, which is silent because the local
+player is paused while casting. GMS's `cast_rcn_media_session` (REMOTE-
+typed, the one that could carry the keys to the receiver) sat there
+`active=false`. Plan decision 5 was wrong twice over: the plugin option it
+named is iOS-only (the Android native side reads only `appId` +
+`stopCastingOnAppTerminated`), and Android's automatic volume-key handling
+assumes the sender app's own session goes inactive while casting — never
+t true for Finamp.
+
+**Fix (handler-side only — no plugin or audio_service fork changes):**
+while cast mode is active, `MusicPlayerBackgroundTask` marks the
+audio_service session REMOTE (`RemoteAndroidPlaybackInfo`, relative, 20
+steps = 5% per key press) through the fork's existing `androidPlaybackInfo`
+API and forwards the key events through the
+`androidAdjustRemoteVolume`/`androidSetRemoteVolume` overrides into
+`CastService.setDeviceVolume` (→ `CastSession.setVolume`) — the pattern
+Media3 adopted for CastPlayer in 1.8. The local step index is the source of
+truth for key presses (receiver status lags a round trip, so reading it per
+press would make held keys stick); external changes (Google Home) are
+adopted unless they echo our own command. The session flips back to LOCAL
+when casting ends.
+
+## Debug journal — cast volume incident + safe redesign (2026-12-20, later)
+
+**The first fix above shipped and blasted the speaker.** Two hardware sessions
+showed it: connect → volume keys → speaker jumped to ~95–100% and stayed
+there regardless of further presses (Google Home confirmed 95%).
+
+**Root cause (proven from logcat + code):** the handler seeded and adjusted
+from `CastSessionState.volume` — but that field is `MediaStatus.getStreamVolume(),`
+the *stream (fade) volume*, which is 1.0 by default and has nothing to do with
+the speaker's device volume (the plugin's doc-comment calling it device volume
+is wrong; the earlier "confirmed" note was never re-verified). So the app
+believed the speaker was at 100% at all times: every key press computed its
+target from a phantom full-scale index (up → clamp → 100%; down → 95%), and
+the echo-detection then re-adopted the phantom 1.0 on every status event,
+pinning the commands at 95–100%. A single physical press also arrived as
+**four** system volume events in 104ms (captured), multiplying every command.
+The plugin's `setDeviceVolume` (`CastSession.setVolume`) was never the problem
+— it demonstrably moves the speaker.
+
+**The safe redesign (all rules unit-tested where pure):**
+
+1. **Fresh real reading before every command.** New native channel
+   `com.unicornsonlsd.finamp/cast_volume` → `getCastDeviceVolume` reads
+   `CastSession.getVolume()` (the real device volume) on demand; the media
+   status "volume" field is never used for volume logic again.
+2. **Hard cap** (`MusicPlayerBackgroundTask.capAboveGenuine`): no command may
+   exceed one step above the speaker's real current volume. Relative moves
+   are computed from the fresh reading — 5% (one step) per press in both
+   directions — never from a local index. (A 1%-per-press experiment for up
+   was tried and reverted the same day.)
+3. **Cooldown** (300ms): one physical press = one command = one step, even if
+   the system multi-delivers the event.
+4. **Conservative start** (`_castVolumeConservativeStart`, user request until
+   proven stable): every cast start commands the speaker to the lowest audible
+   step (5%); the user raises it manually. Flip the flag to false once stable.
+5. **No reading → no command** (dropped + logged); the session stays LOCAL
+   (keys stay on the phone) until a real reading arrives.
+6. **Logging**: every command logs its trigger, target, and the fresh reading
+   (`CastVolume` logger); duplicates show as drops.
+
+Native note: `CastSession` has no connection-state accessor in GMS 21.5.0 —
+`getVolume()` throws `IllegalStateException` when disconnected, which the
+channel turns into `null`.
+
+**Retest protocol (controlled):** speaker on, capture running, connect →
+expect "conservative cast start" log + speaker at 5% → one volume-up press →
+expect exactly one "command 10%" log line → verify in Google Home.
 
 ## Phase 5 — Reporting + polish
 

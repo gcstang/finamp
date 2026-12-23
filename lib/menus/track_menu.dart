@@ -333,7 +333,11 @@ class _TrackMenuState extends ConsumerState<TrackMenu> with TickerProviderStateM
                   // Decision 2026-12-16 #6: the sleep timer acts on local
                   // playback only; hide it while casting (the handler ignores
                   // it anyway). Read at build time — menus rebuild on open.
-                  if (GetIt.instance<CastService>().castModeActive.value) {
+                  // The isRegistered guard keeps contexts without a registered
+                  // CastService (e.g. widget tests pumping this menu outside
+                  // main()) from throwing.
+                  if (GetIt.instance.isRegistered<CastService>() &&
+                      GetIt.instance<CastService>().castModeActive.value) {
                     return const SizedBox.shrink();
                   }
                   if (timerValue == null) {

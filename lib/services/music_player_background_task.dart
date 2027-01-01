@@ -1640,15 +1640,21 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   //     using it as the device volume is what blasted the speaker to 100%.
   //   * Commands can never exceed one step above the real reading
   //     ([capAboveGenuine]), so no bug can blast a quiet speaker.
-  //   * Both directions move 5% (one step) per press (user request
-  //     2026-12-20).
+  //   * Both directions move 1% (one step) per press (user request
+  //     2026-12-20 asked for 5%; refined to 1% on 2026-12-31).
   //   * No real reading -> the command is dropped and logged.
   // ---------------------------------------------------------------------------
 
   /// Steps on the cast volume scale: the receiver's volume is a continuous
-  /// 0.0-1.0, but the session's volume provider works in discrete steps; 20
-  /// steps = 5% per hardware key press in both directions.
-  static const int _castVolumeSteps = 20;
+  /// 0.0-1.0, but the session's volume provider works in discrete steps; 100
+  /// steps = 1% per hardware key press in both directions.
+  static const int _castVolumeSteps = 100;
+
+  /// Where a cast start parks the speaker: 5 on the 100-step scale = 5%, the
+  /// lowest level that is still clearly audible. Deliberately NOT index 1 --
+  /// 1% is effectively silent, and the point here is "quiet but you can hear
+  /// it", not "inaudible".
+  static const int _castVolumeStartIndex = 5;
 
   final _castVolumeLogger = Logger("CastVolume");
 
@@ -1663,7 +1669,7 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
   bool _castVolumeSessionMarked = false;
 
   /// Conservative start (user request 2026-12-20, "until this works"):
-  /// every cast start commands the speaker to the lowest audible step (5%),
+  /// every cast start commands the speaker to [_castVolumeStartIndex] (5%),
   /// so a connect can never be loud -- the user then raises it by hand.
   /// Flip to false once the behaviour is proven stable, and cast start will
   /// leave the speaker at its current volume.
@@ -1710,10 +1716,14 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     );
     _syncCastVolumePlaybackInfo();
     if (_castVolumeConservativeStart) {
-      // Conservative start: drop the speaker to the lowest audible step so a
+      // Conservative start: drop the speaker to the lowest audible level so a
       // connect can never be loud (user request 2026-12-20). Safe to command
       // here: castModeActive flips only after waitForConnected().
-      await _commandCastVolume(1, trigger: "conservative cast start (lowest step)");
+      // (_commandCastVolume logs the resolved percentage.)
+      await _commandCastVolume(
+        _castVolumeStartIndex,
+        trigger: "conservative cast start",
+      );
     }
   }
 
@@ -1764,7 +1774,7 @@ class MusicPlayerBackgroundTask extends BaseAudioHandler with SeekHandler, Queue
     }
     final genuineIndex = (genuine * _castVolumeSteps).round();
     // Computed from the fresh reading -- never from [_castVolumeIndex], which
-    // can be stale (external changes, lagging echoes). One step (5%) per
+    // can be stale (external changes, lagging echoes). One step (1%) per
     // press in both directions.
     final target = (genuineIndex + (raise ? 1 : -1)).clamp(0, _castVolumeSteps);
     await _commandCastVolume(
